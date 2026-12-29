@@ -123,11 +123,6 @@ function manage(){
 function confirmRemoval(target,access,home=false){
  const {id,name,items,provider:storage}=target
  const phrase='DELETE '+id.slice(-6).toUpperCase()
- const label=node('label','Type '+phrase+' to confirm')
- const field=node('input')
- field.autocomplete='off'
- field.spellcheck=false
- label.append(field)
  const title='Your '+provider(storage)
  const choice=node('div')
  choice.className='storageChoice'
@@ -141,8 +136,8 @@ function confirmRemoval(target,access,home=false){
  const submit=button('Permanently delete memorial',async()=>{
   const deleting=slider.value==='1'
   if(deleting&&!confirm('Delete all '+items.length+' uploaded files for '+name+' from '+title+' and permanently delete the memorial?'))return
-  const request={id,phrase:field.value.trim().toUpperCase(),mode:deleting?'delete':'keep'}
-  const lock=value=>{for(const el of [submit,field,slider,cancel,$('close'),keep,remove])el.disabled=value}
+  const request={id,phrase,mode:deleting?'delete':'keep'}
+  const lock=value=>{for(const el of [submit,slider,cancel,$('close'),keep,remove])el.disabled=value}
   lock(true)
   const prevent=e=>e.preventDefault()
   $('modal').addEventListener('cancel',prevent)
@@ -177,17 +172,16 @@ function confirmRemoval(target,access,home=false){
   detail.textContent=deleting?
    (storage==='google'?'All memorial uploads will move to Google Drive Trash.':'All memorial uploads will be deleted from Dropbox.')+' The folder and any other files will stay in place.':
    'The folder and original files will stay in '+title+'.'+(!target.linked?' Reconnect storage first to delete uploads.':'')
-  field.value=''
-  submit.disabled=true
+
  }
  slider.oninput=update
  update()
  submit.style.background='#952733'
  submit.style.color='white'
- field.oninput=()=>submit.disabled=field.value.trim().toUpperCase()!==phrase
+ const options=items.length?[node('strong',title+' · Uploaded files'),choice,detail]:[node('p','No uploaded files. Your cloud folder will stay in place.')]
  show('Delete memorial?',node('h3',name),node('p',identifier(id,items.length)),
-  node('p','This permanently deletes the Life Recalled page and ends access through every organizer and family link. You cannot undo this.'),
-  node('strong',title+' · Uploaded files'),choice,detail,label,cancel,submit)
+  node('p','This permanently deletes the page and disables all links. You cannot undo this.'),
+  ...options,cancel,submit)
 }
 $('manage').onclick=manage
 function shareDialog(){
