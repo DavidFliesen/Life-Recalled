@@ -95,24 +95,66 @@ function confirmRemoval(){
  field.autocomplete='off'
  field.spellcheck=false
  label.append(field)
+ const title='Your '+provider(storage)
+ const choice=node('div')
+ choice.className='storageChoice'
+ const slider=node('input')
+ slider.type='range';slider.min='0';slider.max='1';slider.step='1';slider.value='0'
+ slider.setAttribute('aria-label','Uploaded files in '+title)
+ slider.disabled=!page.linked||!items.length
+ const detail=node('p')
+ detail.setAttribute('aria-live','polite')
+ const cancel=button('Cancel',manage)
  const submit=button('Permanently delete memorial',async()=>{
-  submit.disabled=true
+  const deleting=slider.value==='1'
+  if(deleting&&!confirm('Delete all '+items.length+' uploaded files for '+name+' from '+title+' and permanently delete the memorial?'))return
+  const request={id,phrase:field.value.trim().toUpperCase(),mode:deleting?'delete':'keep'}
+  const lock=value=>{for(const el of [submit,field,slider,cancel,$('close'),keep,remove])el.disabled=value}
+  lock(true)
+  const prevent=e=>e.preventDefault()
+  $('modal').addEventListener('cancel',prevent)
   try{
-   await api('remove-memorial',{id,phrase:field.value.trim().toUpperCase()})
+   if(deleting){
+    for(let i=0;i<items.length;i+=10){
+     detail.textContent='Deleting uploads · '+i+' of '+items.length+' complete. Keep this window open.'
+     await api('remove-files',{...request,files:items.slice(i,i+10).map(item=>item.id)})
+    }
+   }
+   await api('remove-memorial',request)
    for(const area of ['localStorage','sessionStorage'])remember(area,id,null)
    sessionStorage.removeItem('lr')
-   location.replace('/?storage=removed')
-  }catch(err){submit.disabled=false;alert(err.message)}
+   location.replace('/?storage='+(deleting?'filesremoved':'removed'))
+  }catch(err){
+   lock(false)
+   alert(err.message+(deleting?' Some uploads may already have been removed. Refresh before retrying.':''))
+   $('modal').close()
+   await refresh()
+  }finally{$('modal').removeEventListener('cancel',prevent)}
  })
+ const keep=button('Keep',()=>{slider.value='0';update()})
+ const remove=button('Delete',()=>{slider.value='1';update()})
+ choice.append(keep,slider,remove)
+ function update(){
+  const deleting=slider.value==='1'
+  slider.setAttribute('aria-valuetext',deleting?'Delete':'Keep')
+  choice.classList.toggle('deleting',deleting)
+  keep.setAttribute('aria-pressed',String(!deleting))
+  remove.setAttribute('aria-pressed',String(deleting))
+  remove.disabled=slider.disabled
+  detail.textContent=deleting?
+   (storage==='google'?'All memorial uploads will move to Google Drive Trash.':'All memorial uploads will be deleted from Dropbox.')+' The folder and any other files will stay in place.':
+   'The folder and original files will stay in '+title+'.'+(!page.linked?' Reconnect storage first to delete uploads.':'')
+  field.value=''
+  submit.disabled=true
+ }
+ slider.oninput=update
+ update()
  submit.style.background='#952733'
  submit.style.color='white'
- submit.disabled=true
  field.oninput=()=>submit.disabled=field.value.trim().toUpperCase()!==phrase
  show('Delete memorial?',node('h3',name),node('p',identifier(id,items.length)),
   node('p','This permanently deletes the Life Recalled page and ends access through every organizer and family link. You cannot undo this.'),
-  node('p','The folder and original files stay in '+provider(storage)+'.'),
-  label,button('Cancel',manage),submit)
- field.focus()
+  node('strong',title+' · Uploaded files'),choice,detail,label,cancel,submit)
 }
 $('manage').onclick=manage
 function shareDialog(){
@@ -397,6 +439,7 @@ async function start(){
   $('person').value=draft.name;$('dates').value=draft.dates
   if(config[draft.provider])$('provider').value=draft.provider
  }
+ if(result==='filesremoved')note('Memorial permanently deleted. Its uploaded files were removed from cloud storage. The folder was kept.')
  if(result==='removed')note('Memorial permanently deleted. Your original cloud files were kept.')
  if(result==='cancelled')note('Sign-in canceled. No memorial was created. You can try again below.')
  if(result==='expired')note('The sign-in window expired. Please start again in this browser.')
