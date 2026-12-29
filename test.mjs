@@ -201,3 +201,9 @@ for(const slug of ['privacy','terms']){
   assert.equal(await result.text(),html)
  }
 }
+
+for(const page of ['index','privacy','terms']){
+ const footer=readFileSync('web/'+page+'.html','utf8').split('<footer')[1]?.split('</footer>')[0]
+ assert.ok(footer?.includes('href="/privacy"'),page+' needs privacy link')
+ assert.ok(footer?.includes('href="/terms"'),page+' needs terms link')
+}
