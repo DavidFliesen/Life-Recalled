@@ -199,17 +199,43 @@ async function route(r,e,ctx){
  }
  requireThat(page)
  const id=page.id,p=page.provider
- if(post && path==='/api/remove-memorial'){
+ const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
+ const deletionHeaders=async()=>({...auth(await access()),'Content-Type':'application/json'})
+ async function removeFile(file,headers){
+  const item=file.id
+  if(p==='google'){
+   const result=await remote(drive+'/'+encodeURIComponent(file.remote)+'?fields=trashed',{method:'PATCH',headers,body:JSON.stringify({trashed:true})})
+   requireThat((await result.json()).trashed,'Drive did not confirm the move to Trash.',502)
+  }else{
+   await remote('https://api.dropboxapi.com/2/files/delete_v2',{method:'POST',headers,body:JSON.stringify({path:file.remote})})
+  }
+  await e.DB.batch([
+   sql('UPDATE memorials SET used=MAX(0,used-COALESCE((SELECT bytes FROM items WHERE page=? AND id=?),0)) WHERE id=?',id,item,id),
+   sql('DELETE FROM items WHERE page=? AND id=?',id,item)
+  ])
+ }
+ if(post && (path==='/api/remove-memorial'||path==='/api/remove-files')){
   requireThat(owner)
-  const confirmation=await input()
-  requireThat(confirmation.id===id && confirmation.phrase==='DELETE '+id.slice(-6).toUpperCase(),'Check the confirmation code.',400)
+  const {id:target,phrase,mode='keep',files}=await input()
+  requireThat(target===id && phrase==='DELETE '+id.slice(-6).toUpperCase() && ['keep','delete'].includes(mode),'Check the confirmation code.',400)
+  if(path==='/api/remove-files'){
+   requireThat(mode==='delete' && page.credential && Array.isArray(files) && files.length>0 && files.length<=10)
+   const rows=await sql('SELECT id,remote FROM items WHERE page=? AND id IN ('+files.map(()=>'?').join(',')+')',id,...files).all()
+   requireThat(rows.results.length===files.length,'Gallery changed. Refresh before continuing.',409)
+   const headers=await deletionHeaders()
+   for(const file of rows.results)await removeFile(file,headers)
+   return json(true)
+  }
+  // A concurrent upload reserves bytes before the cloud write. Never silently
+  // leave new files behind when the organizer chose to remove every upload.
+  const condition=mode==='delete'?' AND used=0 AND NOT EXISTS (SELECT 1 FROM items WHERE page=?)':''
+  const args=mode==='delete'?[id,id]:[id]
   await e.DB.batch([
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
-   sql('DELETE FROM approvals WHERE page=?',id),
-   sql('DELETE FROM gallery_order WHERE page=?',id),
-   sql('DELETE FROM items WHERE page=?',id),
-   sql('DELETE FROM memorials WHERE id=?',id)
+   sql('DELETE FROM memorials WHERE id=?'+condition,...args),
+   ...['approvals','gallery_order','items'].map(table=>sql('DELETE FROM '+table+' WHERE page=? AND NOT EXISTS (SELECT 1 FROM memorials WHERE id=?)',id,id))
   ])
+  requireThat(!await sql('SELECT id FROM memorials WHERE id=?',id).first(),'Uploads changed or are still in progress. Refresh and try again.',409)
   return json(true)
  }
  if(post && path==='/api/connect'){
@@ -255,23 +281,13 @@ async function route(r,e,ctx){
   return json({owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
- const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
+
  if(post && path==='/api/delete'){
   requireThat(owner)
   const {item}=await input()
   const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,item).first()
   requireThat(file && file.mime.startsWith('image/'),'Photo unavailable',404)
-  const headers={...auth(await access()),'Content-Type':'application/json'}
-  if(p==='google'){
-   const result=await remote(drive+'/'+encodeURIComponent(file.remote)+'?fields=trashed',{method:'PATCH',headers,body:JSON.stringify({trashed:true})})
-   requireThat((await result.json()).trashed,'Drive did not confirm the move to Trash.',502)
-  }else{
-   await remote('https://api.dropboxapi.com/2/files/delete_v2',{method:'POST',headers,body:JSON.stringify({path:file.remote})})
-  }
-  await e.DB.batch([
-   sql('UPDATE memorials SET used=MAX(0,used-COALESCE((SELECT bytes FROM items WHERE page=? AND id=?),0)) WHERE id=?',id,item,id),
-   sql('DELETE FROM items WHERE page=? AND id=?',id,item)
-  ])
+  await removeFile(file,await deletionHeaders())
   return json(true)
  }
  if(post && path==='/api/upload'){
