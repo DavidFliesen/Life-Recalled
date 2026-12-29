@@ -8,7 +8,7 @@ db.exec(readFileSync('schema.sql','utf8'))
 const env={DB:{prepare(q){
  const st=db.prepare(q);let params=[]
  return {bind(...a){params=a;return this},first(){return st.get(...params)},all(){return {results:st.all(...params)}},run(){return st.run(...params)}}
-},batch(list){list.forEach(x=>x.run())}},GOOGLE_ID:'a',GOOGLE_SECRET:'b',DROPBOX_KEY:'c',DROPBOX_SECRET:'d',CREATE_CODE:'x'.repeat(20),VAULT_KEY:'v'.repeat(50)}
+},batch(list){list.forEach(x=>x.run())}},GOOGLE_ID:'a',GOOGLE_SECRET:'b',DROPBOX_KEY:'c',DROPBOX_SECRET:'d',START_LIMIT:{limit:async()=>({success:true})},VAULT_KEY:'v'.repeat(50)}
 globalThis.FixedLengthStream=class extends TransformStream{constructor(){super()}}
 const origin='https://pilot.example'
 const ok=x=>Response.json(x)
@@ -33,17 +33,40 @@ async function call(path,key,body,headers={}){
  return worker.fetch(req,env,{waitUntil(){}})
 }
 const post=(path,key,x={})=>call(path,key,JSON.stringify(x),{'Content-Length':String(JSON.stringify(x).length)})
-assert.equal((await post('new',null,{code:'bad'})).status,403)
+const count=()=>db.prepare('SELECT count(*) AS n FROM memorials').get().n
+const create=provider=>post('new',null,{name:'Test',dates:'',provider})
+const flow=async res=>{
+ const cookie=res.headers.get('set-cookie').split(';')[0]
+ const data=await res.json()
+ assert(!data.owner)
+ const target=new URL(data.url)
+ assert.equal(target.searchParams.get('redirect_uri'),origin+'/api/callback')
+ return {cookie,cb:'callback?code=demo&state='+target.searchParams.get('state')}
+}
+assert.equal((await create('fake')).status,400)
+env.START_LIMIT.limit=async()=>({success:false})
+assert.equal((await create('google')).status,429)
+env.START_LIMIT.limit=async()=>({success:true})
+const cancel=await flow(await create('google'))
+assert.match((await call(cancel.cb.replace('code=demo','error=access_denied'),null,null,{cookie:cancel.cookie})).headers.get('location'),/cancelled$/)
+const broken=await flow(await create('dropbox'))
+const backup=globalThis.fetch
+globalThis.fetch=async()=>new Response('Denied',{status:403})
+assert.match((await call(broken.cb,null,null,{cookie:broken.cookie})).headers.get('location'),/failed$/)
+globalThis.fetch=backup
+assert.equal(count(),0)
 let previous
 for(const provider of ['google','dropbox']){
- const {owner}=await (await post('new',null,{name:'Test',dates:'',provider,code:env.CREATE_CODE})).json()
- const res=await post('connect',owner)
- const cookie=res.headers.get('set-cookie').split(';')[0]
- const state=new URL((await res.json()).url).searchParams.get('state')
- const cb='callback?code=demo&state='+state
- assert.equal((await call(cb)).status,400)
- assert.equal((await call(cb,null,null,{cookie})).headers.get('location'),origin+'/?storage=connected')
- assert.equal((await call(cb,null,null,{cookie})).status,400)
+ const before=count()
+ const {cookie,cb}=await flow(await create(provider))
+ assert.equal(count(),before)
+ assert.match((await call(cb)).headers.get('location'),/expired$/)
+ const location=(await call(cb,null,null,{cookie})).headers.get('location')
+ assert.match(location,/storage=created#[0-9a-f]{64}$/)
+ const owner=new URL(location).hash.slice(1)
+ assert.equal(count(),before+1)
+ assert.match((await call(cb,null,null,{cookie})).headers.get('location'),/expired$/)
+ assert.equal(count(),before+1)
  const {guest}=await (await post('invite',owner)).json()
  assert.equal((await post('connect',guest)).status,403)
  assert.equal((await post('disconnect',guest)).status,403)

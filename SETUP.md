@@ -1,4 +1,10 @@
-# Life Recalled 0.2 • private pilot
+# Life Recalled 0.3 • free beta
+
+## Upgrade from 0.2
+
+For the existing Windows deployment extract the new version in a separate folder. Double-click Update-Life-Recalled.cmd. It locates the existing Life-Recalled-main/pilot.json on your Desktop. If it cannot find it, copy just pilot.json into this folder. The helper builds upgrade.json with the existing D1 ID and a new rate-limit binding, runs tests, and deploys through your existing Wrangler session. The launcher opens David’s Worker address on success. No database migration or new secrets are needed. For subsequent deployments use upgrade.json, not the old pilot.json. The previous CREATE_CODE is unused. Preserve the existing vault key. The status endpoint should report version 0.3, ready true and at least one provider enabled. Other operators should deploy to their own accounts and use their own domain.
+
+## New deployment only
 
 Do steps 1–5 once as the app operator. Organizers only need step 6. Start with one provider. Google Drive is a good first test. No family files, invitation links or credentials belong in the repository. Never paste secrets into chat. Use a private, local folder on your Mac or Windows computer.
 
@@ -14,7 +20,7 @@ npx wrangler@4 d1 create life-recalled
 node configure.mjs
 ```
 
-Paste the database UUID from the command output when prompted. If the database exists, use its ID from D1 in the dashboard and skip creation. The helper generates pilot.json and a private .pilot-secrets.json. **Back up the vault key and creation code in a password manager.** On macOS press Command-Shift-period to see hidden files. Never commit or share the secrets file. On a new machine restore the same secrets first. Replacing the vault key prevents access to existing grants.
+Paste the database UUID from the command output when prompted. If the database exists, use its ID from D1 in the dashboard and skip creation. The helper generates pilot.json and a private .pilot-secrets.json. **Back up the vault key in a password manager.** On macOS press Command-Shift-period to see hidden files. Never commit or share the secrets file. On a new machine restore the same vault key first. Replacing the vault key prevents access to existing grants.
 
 ## 2. Create tables and publish the Worker
 
@@ -68,9 +74,9 @@ Open [site.js in GitHub](https://github.com/DavidFliesen/Life-Recalled/edit/main
 
 ## 6. Create a memorial and test on two devices
 
-1. Give the trusted organizer only CREATE_CODE from the private file. This shared pilot code allows creation of new memorials. It cannot open existing ones. Never give anyone VAULT_KEY.
-2. Open the Worker, enter name and dates, select a provider, enter the creation code and choose Create & continue. Copy the management link to a password manager before connecting. It is the only organizer credential. Do not forward it. Close memorial clears tab access.
-3. Choose Connect and sign in to the organizer's own Google or Dropbox account. Approve the folder permission. Return to the app. Check Manage memorial for the folder name. Google creates it in My Drive. Dropbox creates it inside Apps / your app. Keep the folder and uploaded files in place. Each memorial has a separate folder. Only uploads made through this app enter its index.
+1. Open the Worker site and enter the person's name and optional dates. Select a cloud provider. Only configured providers appear. No billing, app password or creation code is required.
+2. Choose Continue and approve access with the organizer's Google or Dropbox account. The server holds an encrypted temporary draft while authorization is pending. It expires after ten minutes and expired drafts are purged on later authorization attempts. The permanent memorial is created only after the provider confirms folder access.
+3. Save your private organizer link in a password manager. It controls the memorial. Use Invite family for relatives. Under Manage memorial you can see the folder name. Google creates it in My Drive. Dropbox uses Apps / your app. Keep the folder and files in place. Only files added through this app enter the index.
 4. Upload disposable test media first. Confirm the original in cloud storage. Use Invite family and save that link. Send the SAME family link to contributors, never the management link. Replacing the family link invalidates all older invitations. Anyone with the current link can read, download and contribute without a provider account.
 5. Open that link on a second device or private browser. Verify viewing and adding a photo, short video and audio clip. Refresh on the organizer device. Test individual downloads, selected ZIP, full ZIP and link replacement. Check a second memorial with a different organizer. Confirm no shared files or controls. Repeat for both providers before relying on them.
 6. Disconnect removes the stored grant and family access. Revoke the grant at the provider if needed. Provider revocation may also affect other memorials using that same account. Original files stay in cloud storage. Reconnect the original account to restore access and generate a new invitation.

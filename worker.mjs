@@ -80,9 +80,9 @@ async function route(r,e,ctx){
  const u=new URL(r.url), path=u.pathname, origin=u.origin, callback=origin+'/api/callback'
  if(!path.startsWith('/api/'))return e.ASSETS.fetch(r)
  const sql=(q,...a)=>a.length?e.DB.prepare(q).bind(...a):e.DB.prepare(q)
- const ready=!!(e.DB && e.VAULT_KEY?.length>=32 && e.CREATE_CODE?.length>=16)
+ const ready=!!(e.DB && e.VAULT_KEY?.length>=32 && e.START_LIMIT)
  const enabled=p=>!!(provider(e,p).secret && provider(e,p).id)
- if(path==='/api/status')return json({ready,google:enabled('google'),dropbox:enabled('dropbox'),maxFile,maxPage})
+ if(path==='/api/status')return json({version:'0.3',ready,google:enabled('google'),dropbox:enabled('dropbox'),maxFile,maxPage})
  requireThat(ready,'Organizer setup is incomplete. Check the Cloudflare secrets and D1 binding.',503)
  const post=r.method==='POST'
  if(post)requireThat(r.headers.get('origin')===origin)
@@ -90,32 +90,53 @@ async function route(r,e,ctx){
   requireThat(Number(r.headers.get('content-length')||99999)<4096,'Invalid request',400)
   return r.json()
  }
- if(post && path==='/api/new'){
-  const {name,dates,provider:p,code}=await input()
-  requireThat(await digest(code)===await digest(e.CREATE_CODE),'Check your organizer creation code.')
-  requireThat(enabled(p)&&typeof name==='string'&&name.trim()&&name.length<=90&&typeof dates==='string'&&dates.length<=90,'Check the name, dates and provider.',400)
-  const owner=rand(),id=rand().slice(0,24)
-  await sql('INSERT INTO memorials(id,name,dates,owner,provider) VALUES(?,?,?,?,?)',id,name.trim(),dates,await digest(owner),p).run()
-  return json({owner})
+ async function authorize(p,existing,draft){
+  const state=rand(),nonce=rand(),cfg=provider(e,p)
+  const hash=await digest(state)
+  // Only the browser that began the flow can use this single-use approval.
+  const value=existing||'new:'+await crypt(e,hash,JSON.stringify(draft))
+  await e.DB.batch([
+   sql('DELETE FROM approvals WHERE page=? OR expires<=?',value,now()),
+   sql('INSERT INTO approvals VALUES(?,?,?,?)',hash,value,await digest(nonce),now()+600)
+  ])
+  const params=new URLSearchParams({response_type:'code',client_id:cfg.id,redirect_uri:callback,state,...(p==='google'?{access_type:'offline',prompt:'consent select_account',scope:googleScope}:{token_access_type:'offline'})})
+  return json({url:cfg.auth+'?'+params},{headers:{'Set-Cookie':'lrstate='+nonce+'; Secure; HttpOnly; SameSite=Lax; Path=/api/callback; Max-Age=600'}})
  }
- if(!post && path==='/api/callback'){
+ if(post && path==='/api/new'){
+  const {name,dates,provider:p}=await input()
+  requireThat(enabled(p)&&typeof name==='string'&&name.trim()&&name.length<=90&&typeof dates==='string'&&dates.length<=90,'Check the name, dates and provider.',400)
+  const limit=await e.START_LIMIT.limit({key:await digest(r.headers.get('CF-Connecting-IP')||'unknown')})
+  requireThat(limit.success,'Please wait a minute before starting another memorial.',429)
+  return authorize(p,null,{name:name.trim(),dates:dates.trim(),provider:p,id:rand().slice(0,24)})
+ }
+ if(r.method==='GET' && path==='/api/callback'){
   const nonce=r.headers.get('Cookie')?.match(/(?:^|; *)lrstate=([a-f0-9]{64})/)?.[1]
-  requireThat(nonce,'Restart the connection from your management link.',400)
-  const approval=await sql('DELETE FROM approvals WHERE state=? AND browser=? AND expires>? RETURNING page',await digest(u.searchParams.get('state')||''),await digest(nonce),now()).first()
-  requireThat(approval,'Connection expired. Reopen your management link.',400)
-  const page=await sql('SELECT * FROM memorials WHERE id=?',approval.page).first()
-  let result='cancelled'
-  if(u.searchParams.has('code')){
-   try{
-    const t=await tokens(e,page.provider,{grant_type:'authorization_code',code:u.searchParams.get('code'),redirect_uri:callback})
-    requireThat(t.refresh_token && t.access_token)
-    const folder=await folderFor(page,t.access_token)
-    requireThat(folder && (!page.folder || folder===page.folder))
-    await sql('UPDATE memorials SET folder=?,credential=? WHERE id=? AND folder IS ? AND credential IS ?',folder,await crypt(e,page.id,t.refresh_token),page.id,page.folder,page.credential).run()
-    result='connected'
-   }catch{result='failed'}
-  }
-  return new Response(null,{status:303,headers:{Location:origin+'/?storage='+result,'Set-Cookie':'lrstate=; HttpOnly; Secure; SameSite=Lax; Path=/api/callback; Max-Age=0'}})
+  const hash=await digest(u.searchParams.get('state')||'')
+  const finish=(status,owner='')=>new Response(null,{status:303,headers:{
+   Location:origin+'/?storage='+status+(owner?'#'+owner:''),
+   'Set-Cookie':'lrstate=; HttpOnly; Secure; SameSite=Lax; Path=/api/callback; Max-Age=0'
+  }})
+  if(!nonce)return finish('expired')
+  const approval=await sql('DELETE FROM approvals WHERE state=? AND browser=? AND expires>? RETURNING page',hash,await digest(nonce),now()).first()
+  if(!approval)return finish('expired')
+  if(!u.searchParams.get('code'))return finish('cancelled')
+  try{
+   const fresh=approval.page.startsWith('new:')
+   const page=fresh?JSON.parse(await crypt(e,hash,approval.page.slice(4),true)):
+    await sql('SELECT * FROM memorials WHERE id=?',approval.page).first()
+   const t=await tokens(e,page.provider,{grant_type:'authorization_code',code:u.searchParams.get('code'),redirect_uri:callback})
+   requireThat(t.refresh_token && t.access_token)
+   const folder=await folderFor(page,t.access_token)
+   requireThat(folder && (!page.folder || folder===page.folder))
+   const grant=await crypt(e,page.id,t.refresh_token)
+   if(fresh){
+    const owner=rand()
+    await sql('INSERT INTO memorials(id,name,dates,owner,provider,folder,credential) VALUES(?,?,?,?,?,?,?)',page.id,page.name,page.dates,await digest(owner),page.provider,folder,grant).run()
+    return finish('created',owner)
+   }
+   const updated=await sql('UPDATE memorials SET folder=?,credential=? WHERE id=? AND folder IS ? AND credential IS ? RETURNING id',folder,grant,page.id,page.folder,page.credential).first()
+   return finish(updated?'connected':'failed')
+  }catch{return finish('failed')}
  }
  const token=(r.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1]
  requireThat(token)
@@ -125,10 +146,7 @@ async function route(r,e,ctx){
  const owner=page.owner===h,id=page.id,p=page.provider
  if(post && path==='/api/connect'){
   requireThat(owner && enabled(p))
-  const state=rand(),nonce=rand(),cfg=provider(e,p)
-  await e.DB.batch([sql('DELETE FROM approvals WHERE page=? OR expires<=?',id,now()),sql('INSERT INTO approvals VALUES(?,?,?,?)',await digest(state),id,await digest(nonce),now()+600)])
-  const params=new URLSearchParams({response_type:'code',client_id:cfg.id,redirect_uri:callback,state,...(p==='google'?{access_type:'offline',prompt:'consent select_account',scope:googleScope}:{token_access_type:'offline'})})
-  return json({url:cfg.auth+'?'+params},{headers:{'Set-Cookie':'lrstate='+nonce+'; Secure; HttpOnly; SameSite=Lax; Path=/api/callback; Max-Age=600'}})
+  return authorize(p,id)
  }
  if(post && path==='/api/disconnect'){
   requireThat(owner)

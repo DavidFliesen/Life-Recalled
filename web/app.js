@@ -6,6 +6,8 @@ const provider=p=>p==='google'?'Google Drive':'Dropbox'
 const note=s=>$('status').textContent=s
 const chosen=new Set()
 let key=location.hash.slice(1)||sessionStorage.lr||'',page,filter='',urls=[],view,config
+if(location.hash)sessionStorage.lr=key
+let currentGuest=''
 const result=new URLSearchParams(location.search).get('storage')
 history.replaceState(null,'','/')
 async function api(path,body){
@@ -35,26 +37,44 @@ function manage(){
  node('p','This app can read and write memorial files while you are away. Originals stay in your cloud account. Keep the folder and files in place. Only files contributed here appear in this gallery.'),connect]
  if(page.linked)controls.push(button('Disconnect',async()=>{
   if(confirm('Disable family access and forget this connection? Originals remain in your account.')){
-   await api('disconnect',{});$('modal').close();await refresh()
+   await api('disconnect',{});currentGuest='';$('modal').close();await refresh()
   }
  }))
  show('Manage memorial',...controls)
 }
 $('manage').onclick=manage
-$('share').onclick=async()=>{
- if(page.invited&&!confirm('Replace the current family link? Previous invitations will stop working.'))return
- const {guest}=await api('invite',{})
- page.invited=true
- show('Family invitation',node('p','Anyone with this link can see and download everything in this memorial and add more memories. Save and share this same link with your relatives. Creating a new one disables this one.'),...link(guest))
+function shareDialog(){
+ const controls=[node('p','Anyone with this link can view, download and add memories. Share it only with family and friends.'),...link(currentGuest)]
+ if(navigator.share)controls.push(button('Share invitation',async()=>{
+  try{await navigator.share({title:'Life Recalled',text:'Share a memory of '+page.name,url:location.origin+'/#'+currentGuest})}
+  catch(err){if(err.name!=='AbortError')alert('Copy the family link instead.')}
+ }))
+ controls.push(button('Replace link',newInvite))
+ show('Family invitation',...controls)
 }
-$('exit').onclick=()=>{sessionStorage.removeItem('lr');location.replace('/')}
+async function newInvite(){
+ if(page.invited&&!confirm('Replace the family link? Previous invitations will stop working.'))return
+ const {guest}=await api('invite',{})
+ currentGuest=guest;page.invited=true
+ $('share').textContent='Invite family'
+ shareDialog()
+}
+$('share').onclick=()=>currentGuest?shareDialog():newInvite()
+$('exit').onclick=()=>{sessionStorage.removeItem('lr');sessionStorage.removeItem('draft');location.replace('/')}
+function updateProvider(){
+ $('submit').textContent='Continue with '+provider($('provider').value)
+}
+$('provider').onchange=updateProvider
 $('create').onsubmit=async e=>{
  e.preventDefault();$('submit').disabled=true
  try{
-  const x=await api('new',{name:$('person').value,dates:$('dates').value,provider:$('provider').value,code:$('code').value})
-  key=sessionStorage.lr=x.owner;$('code').value='';await refresh();manage()
- }finally{$('submit').disabled=false}
+  const draft={name:$('person').value.trim(),dates:$('dates').value,provider:$('provider').value}
+  const {url}=await api('new',draft)
+  sessionStorage.draft=JSON.stringify(draft)
+  location.assign(url)
+ }catch(err){note(err.message);$('submit').disabled=false}
 }
+window.addEventListener('pageshow',()=>{$('submit').disabled=false})
 const original=x=>api('file?id='+x.id)
 function save(blob,name){
  const a=node('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
@@ -124,7 +144,7 @@ async function refresh(){
  $('welcome').hidden=true;$('page').hidden=$('nav').hidden=false
  $('title').textContent=page.name;$('years').textContent=page.dates
  $('manage').hidden=!page.owner;$('share').hidden=!page.owner||!page.linked
- $('share').textContent=page.invited?'Replace family link':'Invite family'
+ $('share').textContent=page.invited&&!currentGuest?'Replace family link':'Invite family'
  $('upload').disabled=!page.linked
  $('usage').textContent=page.linked?(page.used/1e6).toFixed(1)+' MB of 2 GB used · 75 MB per file':'Connect storage in Manage memorial to begin.'
  render()
@@ -165,13 +185,25 @@ async function start(){
  if(key){
   try{
    await refresh()
-   if(result)note(result==='connected'?'Storage connected. You can now add memories.':'Connection incomplete. Check your provider settings and reconnect the original account.')
+   if(result==='created'&&page.owner){
+    sessionStorage.removeItem('draft')
+    show('Your memorial is ready',node('p',page.name+' is connected to '+provider(page.provider)+'. Save this private organizer link somewhere safe. You will need it to manage the memorial on another device.'),...link(key),node('p','Keep this link private. Use Invite family for relatives.'),button('Open collection',()=>$('modal').close()))
+   }else if(result)note(result==='connected'?'Storage connected. You can now add memories.':'Connection incomplete. Check your provider settings and reconnect the original account.')
    return
   }catch(e){note(e.message);key='';sessionStorage.removeItem('lr')}
  }
  $('welcome').hidden=false
- for(const o of $('provider').options)o.disabled=!config[o.value]
- $('provider').value=config.google?'google':'dropbox'
+ for(const o of Array.from($('provider').options))if(!config[o.value])o.remove()
+ if(result && sessionStorage.draft){
+  const draft=JSON.parse(sessionStorage.draft)
+  $('person').value=draft.name;$('dates').value=draft.dates
+  if(config[draft.provider])$('provider').value=draft.provider
+ }
+ if(result==='cancelled')note('Sign-in canceled. No memorial was created. You can try again below.')
+ if(result==='expired')note('The sign-in window expired. Please start again in this browser.')
+ if(result==='failed')note('Storage could not be connected. Check your account permissions and try again.')
+ updateProvider()
+ $('create').hidden=false
  if(!config.ready||!(config.google||config.dropbox)){
   $('create').hidden=true;note('Setup in progress. The organizer needs to finish connecting Cloudflare and a storage provider.')
  }

@@ -11,3 +11,8 @@
 button:focus-visible,input:focus-visible{outline:3px solid #c78d47}
 figure button small{grid-area:1/1}
 #body button{margin-left:0}
+
+#explain{font-size:15px;color:#415d67}
+#create[hidden]{display:none}
+#submit{font-weight:600;font-size:17px}
+#body input{margin:6px 0}

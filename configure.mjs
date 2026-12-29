@@ -11,7 +11,7 @@ try{
  config.d1_databases[0].database_id=id
  writeFileSync('pilot.json',JSON.stringify(config,null,2))
  if(!existsSync('.pilot-secrets.json')){
-  writeFileSync('.pilot-secrets.json',JSON.stringify({VAULT_KEY:randomBytes(32).toString('hex'),CREATE_CODE:randomBytes(16).toString('hex')},null,2),{flag:'wx',mode:0o600})
+  writeFileSync('.pilot-secrets.json',JSON.stringify({VAULT_KEY:randomBytes(32).toString('hex')},null,2),{flag:'wx',mode:0o600})
   console.log('Created .pilot-secrets.json locally. Back it up privately. Never replace a live vault key.')
  }
  console.log('Ready. Continue with the D1 schema step in SETUP.md.')

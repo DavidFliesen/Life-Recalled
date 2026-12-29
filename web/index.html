@@ -5,16 +5,16 @@
 <header><img src="/logo.png" alt="Life Recalled"><nav id="nav" hidden><button id="manage">Manage memorial</button><button id="exit">Close memorial</button></nav></header>
 <main>
 <p id="status" role="status">Opening Life Recalled…</p>
-<section id="welcome" hidden><small>FAMILY COLLECTIONS</small><h1>A lifetime of memories</h1>
+<section id="welcome" hidden><small>FREE BETA</small><h1>A lifetime of memories</h1>
 <p>Bring photos, home movies and familiar voices together in one private collection.</p>
 <p>Contributing to a memorial? Open the invitation your family sent you.</p>
-<form id="create">
+<form id="create" hidden>
 <h2>Create a memorial</h2>
 <label>Full name<input id="person" required maxlength="90" autocomplete="off"></label>
 <label>Dates or years (optional)<input id="dates" maxlength="90"></label>
-<label>Store originals in<select id="provider"><option value="google">Google Drive</option><option value="dropbox">Dropbox</option></select></label>
-<label>Pilot creation code<input id="code" type="password" required autocomplete="off"></label>
-<button id="submit" class="primary">Create &amp; continue</button>
+<label>Where should we save the memories?<select id="provider"><option value="google">Google Drive</option><option value="dropbox">Dropbox</option></select></label>
+<div id="explain">Sign in to your chosen account to create a private folder. Family uploads will use your own storage. No payment or separate account required.</div>
+<button id="submit" class="primary">Continue</button>
 </form></section>
 <div id="page" hidden>
 <section><small>IN LOVING MEMORY OF</small><h1 id="title"></h1><div id="years"></div>

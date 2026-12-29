@@ -1,5 +1,5 @@
-# Life Recalled 0.2
-Private family collections. Each organizer chooses Google Drive or Dropbox and connects their own account. Invitees can view, upload and download without a provider login.
+# Life Recalled 0.3 • free beta
+Free beta. No creation code, separate registration or payment. Each organizer chooses Google Drive or Dropbox and connects their own account. Invitees can view, upload and download without a provider login.
 
 **[Start here — deployment and family walkthrough](SETUP.md)**
 

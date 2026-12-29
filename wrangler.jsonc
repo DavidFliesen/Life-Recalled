@@ -3,6 +3,26 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
-  "assets": {"directory": "./web", "binding":"ASSETS", "run_worker_first": true},
-  "d1_databases": [{"binding":"DB","database_name":"life-recalled","database_id":"REPLACE_WITH_D1_UUID"}]
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "life-recalled",
+      "database_id": "REPLACE_WITH_D1_UUID"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "START_LIMIT",
+      "namespace_id": "639312",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    }
+  ]
 }
