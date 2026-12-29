@@ -13,6 +13,7 @@ globalThis.FixedLengthStream=class extends TransformStream{constructor(){super()
 const origin='https://pilot.example'
 const ok=x=>Response.json(x)
 let folder,content
+const cloudNames=[]
 globalThis.fetch=async (url,opt)=>{
  if(opt.method==='PATCH' && url.endsWith('/file?fields=trashed'))return ok({trashed:JSON.parse(opt.body).trashed===true})
  if(url.endsWith('/delete_v2') && JSON.parse(opt.body).path==='file')return ok({})
@@ -21,6 +22,8 @@ globalThis.fetch=async (url,opt)=>{
   folder=JSON.parse(opt.body).path.toLowerCase();return ok({metadata:{id:'id:test'}})
  }
  if(url.endsWith('get_metadata'))return ok({id:'id:test',path_lower:folder})
+ if(url.includes('uploadType=resumable'))cloudNames.push(JSON.parse(opt.body).name)
+ if(url.endsWith('/upload'))cloudNames.push(JSON.parse(opt.headers['Dropbox-API-Arg']).path.split('/').pop())
  if(url.includes('uploadType=resumable'))return new Response(null,{headers:{location:'https://www.googleapis.com/send'}})
  if(url.endsWith('/send')||url.endsWith('/upload')){
   content=await new Response(opt.body).text()
@@ -44,7 +47,7 @@ for(const file of ['index.html','web/index.html']){
 }
 const post=(path,key,x={})=>call(path,key,JSON.stringify(x),{'Content-Length':String(JSON.stringify(x).length)})
 const count=()=>db.prepare('SELECT count(*) AS n FROM memorials').get().n
-const create=provider=>post('new',null,{name:'Test',dates:'',provider})
+const create=provider=>post('new',null,{name:'Lawrence K. Fliesen',dates:'',provider})
 const flow=async res=>{
  const cookie=res.headers.get('set-cookie').split(';')[0]
  const data=await res.json()
@@ -123,6 +126,8 @@ for(const provider of ['google','dropbox']){
  assert.equal((await (await call('page',guest)).json()).items.length,3)
  const gallery=async k=>(await (await call('page',k)).json())
  const [first,,photo]=(await gallery(owner)).items
+ assert.equal(photo.name,'Lawrence-Fliesen-0001.jpg')
+ assert.equal(cloudNames.at(-3),photo.name)
  const move={from:photo.id,to:first.id},remove={item:photo.id}
  assert.equal((await post('delete',guest,remove)).status,403)
  assert.equal((await post('move',guest,move)).status,403)
@@ -141,6 +146,13 @@ for(const provider of ['google','dropbox']){
  assert.equal((await post('delete',owner,remove)).status,404)
  assert.equal((await gallery(guest)).used,12)
  assert.equal((await call('file?id='+photo.id,guest)).status,404)
+ const pair=await Promise.all([guest,owner].map(key=>call('upload?name=x.PNG',key,'x',{'Content-Length':'1'})))
+ const expected=['Lawrence-Fliesen-0002.png','Lawrence-Fliesen-0003.png']
+ assert.deepEqual(cloudNames.slice(-2).sort(),expected)
+ const rows=(await gallery(owner)).items
+ const photos=await Promise.all(pair.map(async r=>{assert.equal(r.status,200);const {id}=await r.json();return rows.find(x=>x.id===id)}))
+ assert.deepEqual(photos.map(x=>x.name).sort(),expected)
+ for(const x of photos)assert.equal((await post('delete',owner,{item:x.id})).status,200)
  const replacement=await (await post('invite',owner)).json()
  assert.equal((await call('page',guest)).status,403)
  assert(!db.prepare('SELECT credential FROM memorials WHERE provider=?').get(provider).credential.includes('private-refresh'))

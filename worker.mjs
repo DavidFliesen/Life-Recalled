@@ -73,12 +73,22 @@ async function store(page,t,id,mime,body,bytes){
  const meta=await (await remote('https://api.dropboxapi.com/2/files/get_metadata',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({path:page.folder})})).json()
  requireThat(meta.id===page.folder && meta.path_lower && /^\/life recalled - [a-f0-9]{24}$/.test(meta.path_lower),'Restore the original Dropbox folder name and location.',409)
  const args={path:meta.path_lower+'/'+id,mode:'add',autorename:false,mute:true}
- return (await (await remote(dbx+'upload',{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream','Dropbox-API-Arg':JSON.stringify(args)},body})).json()).id
+ return (await (await remote(dbx+'upload',{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream','Dropbox-API-Arg':JSON.stringify(args).replace(/[^\x00-\x7f]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))},body})).json()).id
 }
 const types={
  jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',
  mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',
  m4a:'audio/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac'
+}
+const photoTable='CREATE TABLE IF NOT EXISTS photo_numbers (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, last INTEGER NOT NULL)'
+async function photoName(sql,page,ext){
+ const parts=page.name.normalize('NFC').trim().split(/\s+/)
+ const stem=(parts.length>1?[parts[0],parts.at(-1)]:parts)
+  .map(part=>part.replace(/[^\p{L}\p{N}\p{M}’'-]/gu,'')).filter(Boolean).join('-')||'Photo'
+ await sql(photoTable).run()
+ // Reserve before streaming so simultaneous contributors never share a name.
+ const {last}=await sql('INSERT INTO photo_numbers(page,last) VALUES (?,1) ON CONFLICT(page) DO UPDATE SET last=last+1 RETURNING last',page.id).first()
+ return stem+'-'+String(last).padStart(4,'0')+'.'+ext
 }
 const initialized=new WeakSet()
 async function route(r,e,ctx){
@@ -302,7 +312,7 @@ async function route(r,e,ctx){
   return json(true)
  }
  if(post && path==='/api/upload'){
-  const name=(u.searchParams.get('name')||'').replace(/[^\p{L}\p{N} ()._-]/gu,'_').trim()
+  let name=(u.searchParams.get('name')||'').replace(/[^\p{L}\p{N} ()._-]/gu,'_').trim()
   const ext=name.split('.').pop().toLowerCase(),mime=Object.hasOwn(types,ext)&&types[ext]
   const n=Number(r.headers.get('Content-Length'))
   requireThat(mime && name.includes('.') && name.length<=160,'Unsupported format or long filename.',415)
@@ -314,10 +324,12 @@ async function route(r,e,ctx){
    // Preserve the known content length through the Worker without buffering the file.
    const stream=new FixedLengthStream(n)
    const t=await access()
+   const image=mime.startsWith('image/')
+   if(image)name=await photoName(sql,page,ext)
    const pipe=r.body.pipeTo(stream.writable)
    ctx.waitUntil(pipe.catch(()=>{}))
    let remoteId
-   try{remoteId=await store(page,t,f+'.'+ext,mime,stream.readable,n)}catch(err){await stream.readable.cancel().catch(()=>{});throw err}
+   try{remoteId=await store(page,t,image?name:f+'.'+ext,mime,stream.readable,n)}catch(err){await stream.readable.cancel().catch(()=>{});throw err}
    await pipe
    requireThat(remoteId,'No storage confirmation',502)
    const added=await sql('INSERT INTO items SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING id',f,id,name,mime,n,remoteId,now(),id).first()
