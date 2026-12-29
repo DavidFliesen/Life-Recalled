@@ -79,6 +79,28 @@ for(const provider of ['google','dropbox']){
  assert.match((await call(cb,null,null,{cookie})).headers.get('location'),/expired$/)
  assert.equal(count(),before+1)
  const {guest}=await (await post('invite',owner)).json()
+ if(provider==='google'){
+  for(const ownedByMe of [false,true]){
+   const find=await flow(await post('find'))
+   globalThis.fetch=async url=>url.endsWith('/token')?ok({access_token:'search'}):
+    ok({files:[{id:'gfolder',ownedByMe},{id:'other',ownedByMe:true}]})
+   const done=await call(find.cb,null,null,{cookie:find.cookie})
+   globalThis.fetch=backup
+   assert.equal(done.headers.get('location'),origin+'/?storage=found')
+   const receipt=done.headers.get('set-cookie').match(/lrfind=[a-f0-9]+/)[0]
+   const redeem=()=>call('mine',null,'{}',{cookie:receipt})
+   assert.equal((await post('mine',guest)).status,403)
+   const found=await (await redeem()).json()
+   assert.equal((await redeem()).status,403)
+   assert.equal(count(),before+1)
+   assert.equal(found.length,ownedByMe?1:0)
+   if(ownedByMe){
+    assert.equal((await (await call('page',found[0].key)).json()).owner,true)
+    assert.equal((await call('page',found[0].key.slice(0,-6)+'aaaaaa')).status,403)
+    assert.equal((await (await call('page',guest)).json()).owner,false)
+   }
+  }
+ }
  assert.equal((await post('connect',guest)).status,403)
  assert.equal((await post('disconnect',guest)).status,403)
  assert.equal((await post('invite',guest)).status,403)
