@@ -14,6 +14,8 @@ const origin='https://pilot.example'
 const ok=x=>Response.json(x)
 let folder,content
 globalThis.fetch=async (url,opt)=>{
+ if(opt.method==='PATCH' && url.endsWith('/file?fields=trashed'))return ok({trashed:JSON.parse(opt.body).trashed===true})
+ if(url.endsWith('/delete_v2') && JSON.parse(opt.body).path==='file')return ok({})
  if(url.endsWith('/token'))return ok({access_token:'access',refresh_token:'private-refresh'})
  if(url.endsWith('create_folder_v2')){
   folder=JSON.parse(opt.body).path.toLowerCase();return ok({metadata:{id:'id:test'}})
@@ -90,6 +92,23 @@ for(const provider of ['google','dropbox']){
   if(ext==='wav')previous=id
  }
  assert.equal((await (await call('page',guest)).json()).items.length,3)
+ const gallery=async k=>(await (await call('page',k)).json())
+ const [first,,photo]=(await gallery(owner)).items
+ const move={from:photo.id,to:first.id},remove={item:photo.id}
+ assert.equal((await post('delete',guest,remove)).status,403)
+ assert.equal((await post('move',guest,move)).status,403)
+ assert.equal((await post('delete',owner,{item:first.id})).status,404)
+ if(previous!==first.id)assert.equal((await post('delete',owner,{item:previous})).status,404)
+ assert.equal((await post('move',owner,move)).status,200)
+ assert.equal((await gallery(guest)).items[0].id,photo.id)
+ globalThis.fetch=async(url,opt)=>url.endsWith('/token')?backup(url,opt):new Response(null,{status:403})
+ assert.equal((await post('delete',owner,remove)).status,502)
+ assert.equal((await gallery(guest)).used,18)
+ globalThis.fetch=backup
+ assert.equal((await post('delete',owner,remove)).status,200)
+ assert.equal((await post('delete',owner,remove)).status,404)
+ assert.equal((await gallery(guest)).used,12)
+ assert.equal((await call('file?id='+photo.id,guest)).status,404)
  await post('invite',owner)
  assert.equal((await call('page',guest)).status,403)
  assert(!db.prepare('SELECT credential FROM memorials WHERE provider=?').get(provider).credential.includes('private-refresh'))
@@ -97,4 +116,4 @@ for(const provider of ['google','dropbox']){
 const zip=await archive([{name:'test.png'},{name:'test.png'}],()=>new Blob(['original']))
 assert.equal(zip.size>200,true)
 if(process.argv[2])writeFileSync(process.argv[2],new Uint8Array(await zip.arrayBuffer()))
-console.log('PASS · both simulated providers, OAuth state, uploads, downloads, tenant boundaries, revocation, ZIP')
+console.log('PASS · both simulated providers, OAuth state, uploads, downloads, tenant boundaries, revocation, ordering, organizer deletion, ZIP')
