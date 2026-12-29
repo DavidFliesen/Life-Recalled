@@ -26,12 +26,52 @@ function link(token){
  const input=node('input');input.readOnly=true;input.value=location.origin+'/#'+token
  return [input,button('Copy link',async e=>{input.select();await navigator.clipboard.writeText(input.value);e.target.textContent='Copied'})]
 }
+function saved(storage){
+ try{return JSON.parse(window[storage].getItem('lr.organizers')||'{}')}catch{return {}}
+}
+function remember(storage,id,entry){
+ const list=saved(storage)
+ if(entry)list[id]=entry
+ else delete list[id]
+ try{window[storage].setItem('lr.organizers',JSON.stringify(list))}
+ catch{note('Could not save on this device. Keep your private management link.')}
+}
+function listMine(){
+ const list=$('mine')
+ list.replaceChildren()
+ const pinned=saved('localStorage')
+ for(const entry of Object.values({...pinned,...saved('sessionStorage')})){
+  const {id,name,dates,key:access}=entry
+  const row=node('div')
+  row.className='actions'
+  const open=button('Open '+name+(dates?' · '+dates:''),()=>{
+   sessionStorage.lr=access;location.replace('/')
+  })
+  open.className='primary'
+  open.style.overflowWrap='anywhere'
+  row.append(open,button(pinned[id]?'Forget on device':'Remember on device',()=>{
+   if(!pinned[id]&&!confirm('Only on a private device. Anyone using this browser could manage this memorial. Save access here?'))return
+   remember('localStorage',id,pinned[id]?null:entry)
+   if(pinned[id])remember('sessionStorage',id,null)
+   listMine()
+  }))
+  if(!pinned[id])row.append(button('Forget',()=>{remember('sessionStorage',id,null);listMine()}))
+  list.append(row)
+ }
+ $('library').hidden=!list.children.length&&!config.google
+ $('find').hidden=!config.google
+}
+$('find').onclick=async()=>{
+ const {url}=await api('find',{})
+ sessionStorage.removeItem('lr')
+ location.assign(url)
+}
 function manage(){
  const connect=button((page.linked?'Reconnect ':'Connect ')+provider(page.provider),async()=>{
   const {url}=await api('connect',{});location.assign(url)
  })
  connect.className='primary'
- const controls=[node('p','Save this private management link before continuing. It is the only way back. Never send it to contributors.'),...link(key),
+ const controls=[node('p','Save this private management link before continuing. It lets you reopen and edit this memorial. Never send it to contributors.'),...link(key),
  node('p','Storage folder in '+provider(page.provider)+' · '+page.folder),
  node('p','This app can read and write memorial files while you are away. Originals stay in your cloud account. Keep the folder and files in place. Only files contributed here appear in this gallery.'),connect]
  if(page.linked)controls.push(button('Disconnect',async()=>{
@@ -255,6 +295,7 @@ function render(){
 }
 async function refresh(){
  page=await api('page')
+ if(page.owner&&page.id)remember('sessionStorage',page.id,{id:page.id,name:page.name,dates:page.dates,key})
  sessionStorage.lr=key
  $('welcome').hidden=true;$('page').hidden=$('nav').hidden=false
  $('title').textContent=page.name;$('years').textContent=page.dates
@@ -297,17 +338,26 @@ $('download').onclick=async()=>{
 }
 async function start(){
  config=await api('status');note('')
+ if(result==='found'){
+  key='';sessionStorage.removeItem('lr')
+  try{
+   const entries=await api('mine',{})
+   for(const entry of entries)remember('sessionStorage',entry.id,entry)
+   note(entries.length?'Choose your memorial below.':'No connected memorials found. Try the Google account that created the memorial.')
+  }catch(err){note(err.message)}
+ }
  if(key){
   try{
    await refresh()
    if(result==='created'&&page.owner){
     sessionStorage.removeItem('draft')
-    show('Your memorial is ready',node('p',page.name+' is connected to '+provider(page.provider)+'. Save this private organizer link somewhere safe. You will need it to manage the memorial on another device.'),...link(key),node('p','Keep this link private. Use Invite family for relatives.'),button('Open collection',()=>$('modal').close()))
+    show('Your memorial is ready',node('p',page.name+' is connected to '+provider(page.provider)+'. Save this private organizer link somewhere safe. Use it to manage this memorial on any device.'),...link(key),node('p','Keep this link private. Use Invite family for relatives.'),button('Open collection',()=>$('modal').close()))
    }else if(result)note(result==='connected'?'Storage connected. You can now add memories.':'Connection incomplete. Check your provider settings and reconnect the original account.')
    return
   }catch(e){note(e.message);key='';sessionStorage.removeItem('lr')}
  }
  $('welcome').hidden=false
+ listMine()
  for(const o of Array.from($('provider').options))if(!config[o.value])o.remove()
  if(result && sessionStorage.draft){
   const draft=JSON.parse(sessionStorage.draft)
