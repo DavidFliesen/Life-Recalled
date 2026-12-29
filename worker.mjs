@@ -77,6 +77,7 @@ const types={
  mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',
  m4a:'audio/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac'
 }
+const initialized=new WeakSet()
 async function route(r,e,ctx){
  const u=new URL(r.url), path=u.pathname, origin=u.origin, callback=origin+'/api/callback'
  if(!path.startsWith('/api/'))return e.ASSETS.fetch(r)
@@ -160,12 +161,52 @@ async function route(r,e,ctx){
   await sql('UPDATE memorials SET guest=? WHERE id=?',await digest(guest),id).run()
   return json({guest})
  }
- if(!post && path==='/api/page'){
-  const items=await sql('SELECT id,name,mime,bytes FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
-  return json({owner,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items:items.results})
+ if((!post && path==='/api/page') || (post && path==='/api/move')){
+  if(post)requireThat(owner)
+  if(!initialized.has(e.DB)){
+   await sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)').run()
+   initialized.add(e.DB)
+  }
+  const saved=await sql('SELECT sequence FROM gallery_order WHERE page=?',id).first()
+  const {results:items}=await sql('SELECT id,name,mime,bytes FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
+  if(saved){
+   const rank=new Map(JSON.parse(saved.sequence).map((f,i)=>[f,i]))
+   items.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))
+  }
+  if(post){
+   const {from,to}=await input()
+   const list=items.map(x=>x.id),a=list.indexOf(from),b=list.indexOf(to)
+   requireThat(a>=0 && b>=0,'Gallery changed. Refresh and try again.',409)
+   list.splice(b,0,...list.splice(a,1))
+   const sequence=JSON.stringify(list)
+   const changed=await (saved?
+    sql('UPDATE gallery_order SET sequence=? WHERE page=? AND sequence=? RETURNING page',sequence,id,saved.sequence):
+    sql('INSERT OR IGNORE INTO gallery_order VALUES(?,?) RETURNING page',id,sequence)).first()
+   requireThat(changed,'Order changed. Refresh and try again.',409)
+   return json(true)
+  }
+  return json({owner,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
  const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
+ if(post && path==='/api/delete'){
+  requireThat(owner)
+  const {item}=await input()
+  const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,item).first()
+  requireThat(file && file.mime.startsWith('image/'),'Photo unavailable',404)
+  const headers={...auth(await access()),'Content-Type':'application/json'}
+  if(p==='google'){
+   const result=await remote(drive+'/'+encodeURIComponent(file.remote)+'?fields=trashed',{method:'PATCH',headers,body:JSON.stringify({trashed:true})})
+   requireThat((await result.json()).trashed,'Drive did not confirm the move to Trash.',502)
+  }else{
+   await remote('https://api.dropboxapi.com/2/files/delete_v2',{method:'POST',headers,body:JSON.stringify({path:file.remote})})
+  }
+  await e.DB.batch([
+   sql('UPDATE memorials SET used=MAX(0,used-COALESCE((SELECT bytes FROM items WHERE page=? AND id=?),0)) WHERE id=?',id,item,id),
+   sql('DELETE FROM items WHERE page=? AND id=?',id,item)
+  ])
+  return json(true)
+ }
  if(post && path==='/api/upload'){
   const name=(u.searchParams.get('name')||'').replace(/[^\p{L}\p{N} ()._-]/gu,'_').trim()
   const ext=name.split('.').pop().toLowerCase(),mime=Object.hasOwn(types,ext)&&types[ext]
