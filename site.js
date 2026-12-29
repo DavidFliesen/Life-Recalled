@@ -1,5 +1,4 @@
-// After deploying, replace the empty string with the public HTTPS Worker origin only.
-const appOrigin = "";
+const appOrigin = "https://life-recalled.dfliesen.workers.dev";
 const button=document.getElementById('open')
 if(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/?$/i.test(appOrigin)){
  button.href=appOrigin
