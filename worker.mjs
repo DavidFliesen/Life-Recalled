@@ -154,10 +154,10 @@ async function route(r,e,ctx){
      const data=await (await remote(drive+'?'+query,{headers:auth(t.access_token)})).json()
      const ids=data.files.filter(f=>f.ownedByMe===true && f.id).map(f=>f.id)
      if(ids.length){
-      const rows=await sql("SELECT id,owner,name,dates FROM memorials WHERE provider='google' AND credential IS NOT NULL AND folder IN ("+ids.map(()=>'?').join(',')+")",...ids).all()
-      for(const {id,owner,name,dates} of rows.results){
+      const rows=await sql("SELECT id,owner,name,dates,(SELECT count(*) FROM items WHERE page=memorials.id) AS total FROM memorials WHERE provider='google' AND credential IS NOT NULL AND folder IN ("+ids.map(()=>'?').join(',')+")",...ids).all()
+      for(const {id,owner,name,dates,total} of rows.results){
        const key='org.'+await crypt(e,'organizer-v1',JSON.stringify({id,owner}))
-       matches.push({id,name,dates,key})
+       matches.push({id,name,dates,total,key})
       }
      }
      if(!data.nextPageToken)break
@@ -191,7 +191,7 @@ async function route(r,e,ctx){
   page=await sql("SELECT * FROM memorials WHERE id=? AND owner=? AND provider='google'",proof.id,proof.owner).first()
   owner=true
  }else{
-  const token=bearer.match(/^Bearer ([a-f0-9]{64})$/)?.[1]
+  const token=bearer.match(/^Bearer ([a-f0-9]{64}|[A-Za-z0-9_-]{22})$/)?.[1]
   requireThat(token)
   const h=await digest(token)
   page=await sql('SELECT * FROM memorials WHERE owner=? OR guest=?',h,h).first()
@@ -199,6 +199,19 @@ async function route(r,e,ctx){
  }
  requireThat(page)
  const id=page.id,p=page.provider
+ if(post && path==='/api/remove-memorial'){
+  requireThat(owner)
+  const confirmation=await input()
+  requireThat(confirmation.id===id && confirmation.phrase==='DELETE '+id.slice(-6).toUpperCase(),'Check the confirmation code.',400)
+  await e.DB.batch([
+   sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
+   sql('DELETE FROM approvals WHERE page=?',id),
+   sql('DELETE FROM gallery_order WHERE page=?',id),
+   sql('DELETE FROM items WHERE page=?',id),
+   sql('DELETE FROM memorials WHERE id=?',id)
+  ])
+  return json(true)
+ }
  if(post && path==='/api/connect'){
   requireThat(owner && enabled(p))
   return authorize(p,id)
@@ -210,7 +223,8 @@ async function route(r,e,ctx){
  }
  if(post && path==='/api/invite'){
   requireThat(owner && page.credential)
-  const guest=rand()
+  const guest=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+   .replaceAll('+','-').replaceAll('/','_').slice(0,22)
   await sql('UPDATE memorials SET guest=? WHERE id=?',await digest(guest),id).run()
   return json({guest})
  }
@@ -234,7 +248,7 @@ async function route(r,e,ctx){
    const sequence=JSON.stringify(list)
    const changed=await (saved?
     sql('UPDATE gallery_order SET sequence=? WHERE page=? AND sequence=? RETURNING page',sequence,id,saved.sequence):
-    sql('INSERT OR IGNORE INTO gallery_order VALUES(?,?) RETURNING page',id,sequence)).first()
+    sql('INSERT OR IGNORE INTO gallery_order SELECT ?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING page',id,sequence,id)).first()
    requireThat(changed,'Order changed. Refresh and try again.',409)
    return json(true)
   }
@@ -279,7 +293,8 @@ async function route(r,e,ctx){
    try{remoteId=await store(page,t,f+'.'+ext,mime,stream.readable,n)}catch(err){await stream.readable.cancel().catch(()=>{});throw err}
    await pipe
    requireThat(remoteId,'No storage confirmation',502)
-   await sql('INSERT INTO items VALUES(?,?,?,?,?,?,?)',f,id,name,mime,n,remoteId,now()).run()
+   const added=await sql('INSERT INTO items SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING id',f,id,name,mime,n,remoteId,now(),id).first()
+   requireThat(added,'This memorial is no longer available.',410)
    return json({id:f})
   }catch(err){
    await sql('UPDATE memorials SET used=used-? WHERE id=?',n,id).run()
