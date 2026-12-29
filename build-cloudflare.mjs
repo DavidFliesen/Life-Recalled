@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { VERSION } from './web/version.js'
+console.log('Building Life Recalled v' + VERSION + ' from commit ' + (process.env.WORKERS_CI_COMMIT_SHA || 'unknown').slice(0, 7))
 const id = process.env.D1_DATABASE_ID?.trim()
 if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id || '')) {
   throw Error('Set D1_DATABASE_ID in Workers Builds variables to the life-recalled database UUID.')
