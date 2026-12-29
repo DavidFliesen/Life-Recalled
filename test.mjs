@@ -67,6 +67,7 @@ globalThis.fetch=backup
 assert.equal(count(),0)
 let previous
 for(const provider of ['google','dropbox']){
+ const otherPage=previous
  const before=count()
  const {cookie,cb}=await flow(await create(provider))
  assert.equal(count(),before)
@@ -98,7 +99,10 @@ for(const provider of ['google','dropbox']){
  assert.equal((await post('delete',guest,remove)).status,403)
  assert.equal((await post('move',guest,move)).status,403)
  assert.equal((await post('delete',owner,{item:first.id})).status,404)
- if(previous!==first.id)assert.equal((await post('delete',owner,{item:previous})).status,404)
+ if(otherPage){
+  assert.equal((await post('delete',owner,{item:otherPage})).status,404)
+  assert.equal((await post('move',owner,{from:photo.id,to:otherPage})).status,409)
+ }
  assert.equal((await post('move',owner,move)).status,200)
  assert.equal((await gallery(guest)).items[0].id,photo.id)
  globalThis.fetch=async(url,opt)=>url.endsWith('/token')?backup(url,opt):new Response(null,{status:403})
