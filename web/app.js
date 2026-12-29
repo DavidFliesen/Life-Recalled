@@ -36,6 +36,9 @@ function remember(storage,id,entry){
  try{window[storage].setItem('lr.organizers',JSON.stringify(list))}
  catch{note('Could not save on this device. Keep your private management link.')}
 }
+function identifier(id,total){
+ return (total===undefined?'':total+(total===1?' memory':' memories')+' · ')+'Folder ending '+id.slice(-6).toUpperCase()
+}
 function listMine(){
  const list=$('mine')
  list.replaceChildren()
@@ -56,7 +59,7 @@ function listMine(){
    listMine()
   }))
   if(!pinned[id])row.append(button('Forget',()=>{remember('sessionStorage',id,null);listMine()}))
-  list.append(row)
+  list.append(row,node('div',identifier(id,entry.total)))
  }
  $('library').hidden=!list.children.length&&!config.google
  $('find').hidden=!config.google
@@ -79,7 +82,37 @@ function manage(){
    await api('disconnect',{});currentGuest='';$('modal').close();await refresh()
   }
  }))
+ const remove=button('Delete memorial…',confirmRemoval)
+ remove.style.color='#952733'
+ controls.push(node('hr'),remove)
  show('Manage memorial',...controls)
+}
+function confirmRemoval(){
+ const {id,name,items,provider:storage}=page
+ const phrase='DELETE '+id.slice(-6).toUpperCase()
+ const label=node('label','Type '+phrase+' to confirm')
+ const field=node('input')
+ field.autocomplete='off'
+ field.spellcheck=false
+ label.append(field)
+ const submit=button('Permanently delete memorial',async()=>{
+  submit.disabled=true
+  try{
+   await api('remove-memorial',{id,phrase:field.value.trim().toUpperCase()})
+   for(const area of ['localStorage','sessionStorage'])remember(area,id,null)
+   sessionStorage.removeItem('lr')
+   location.replace('/?storage=removed')
+  }catch(err){submit.disabled=false;alert(err.message)}
+ })
+ submit.style.background='#952733'
+ submit.style.color='white'
+ submit.disabled=true
+ field.oninput=()=>submit.disabled=field.value.trim().toUpperCase()!==phrase
+ show('Delete memorial?',node('h3',name),node('p',identifier(id,items.length)),
+  node('p','This permanently deletes the Life Recalled page and ends access through every organizer and family link. You cannot undo this.'),
+  node('p','The folder and original files stay in '+provider(storage)+'.'),
+  label,button('Cancel',manage),submit)
+ field.focus()
 }
 $('manage').onclick=manage
 function shareDialog(){
@@ -295,7 +328,7 @@ function render(){
 }
 async function refresh(){
  page=await api('page')
- if(page.owner&&page.id)remember('sessionStorage',page.id,{id:page.id,name:page.name,dates:page.dates,key})
+ if(page.owner&&page.id)remember('sessionStorage',page.id,{id:page.id,name:page.name,dates:page.dates,total:page.items.length,key})
  sessionStorage.lr=key
  $('welcome').hidden=true;$('page').hidden=$('nav').hidden=false
  $('title').textContent=page.name;$('years').textContent=page.dates
@@ -364,6 +397,7 @@ async function start(){
   $('person').value=draft.name;$('dates').value=draft.dates
   if(config[draft.provider])$('provider').value=draft.provider
  }
+ if(result==='removed')note('Memorial permanently deleted. Your original cloud files were kept.')
  if(result==='cancelled')note('Sign-in canceled. No memorial was created. You can try again below.')
  if(result==='expired')note('The sign-in window expired. Please start again in this browser.')
  if(result==='failed')note('Storage could not be connected. Check your account permissions and try again.')
