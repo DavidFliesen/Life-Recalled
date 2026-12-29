@@ -1,0 +1,7 @@
+body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+.arteziq-foot{margin-top:auto;padding:18px 6px calc(16px + env(safe-area-inset-bottom,0px));text-align:center;color:#425b67;font:12px/1.6 'Space Mono',monospace;letter-spacing:.2px}
+.arteziq-foot .az-word{font-weight:800;color:#193850;letter-spacing:2px}
+.arteziq-foot .az-gold{color:#966713}
+.arteziq-foot .az-dot{color:#608277;margin:0 5px}
+.arteziq-foot .az-ver{color:#406658;white-space:nowrap}
+@media(max-width:360px){.arteziq-foot{font-size:11px}.arteziq-foot .az-dot{margin:0 2px}}

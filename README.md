@@ -1,4 +1,4 @@
-# Life Recalled 0.3 • free beta
+# Life Recalled • free beta
 Free beta. No creation code, separate registration or payment. Each organizer chooses Google Drive or Dropbox and connects their own account. Invitees can view, upload and download without a provider login.
 
 **[Start here — deployment and family walkthrough](SETUP.md)**
@@ -6,6 +6,8 @@ Free beta. No creation code, separate registration or payment. Each organizer ch
 GitHub Pages serves the introduction at the root. Cloudflare Workers serves web/ plus the API in worker.mjs. D1 stores the index and encrypted grants. The older Python prototype is preserved below for local-only use. Do not mix its setup with 0.2.
 
 ---
+
+Release checklist — update web/version.js once, run node test.mjs, then publish GitHub Pages and deploy the Worker. Each footer shows the version shipped on its own host.
 
 ## Archived v0.1 instructions
 

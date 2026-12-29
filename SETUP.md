@@ -1,8 +1,8 @@
 # Life Recalled 0.3 • free beta
 
-## Upgrade from 0.2
+## Upgrade from 0.2 or 0.3
 
-For the existing Windows deployment extract the new version in a separate folder. Double-click Update-Life-Recalled.cmd. It locates the existing Life-Recalled-main/pilot.json on your Desktop. If it cannot find it, copy just pilot.json into this folder. The helper builds upgrade.json with the existing D1 ID and a new rate-limit binding, runs tests, and deploys through your existing Wrangler session. The launcher opens David’s Worker address on success. No database migration or new secrets are needed. For subsequent deployments use upgrade.json, not the old pilot.json. The previous CREATE_CODE is unused. Preserve the existing vault key. The status endpoint should report version 0.3, ready true and at least one provider enabled. Other operators should deploy to their own accounts and use their own domain.
+For the existing Windows deployment extract the new version in a separate folder. Double-click Update-Life-Recalled.cmd. It locates the existing Life-Recalled-main/pilot.json on your Desktop. If it cannot find it, copy just pilot.json into this folder. The helper builds upgrade.json with the existing D1 ID and a new rate-limit binding, runs tests, and deploys through your existing Wrangler session. The launcher opens David’s Worker address on success. No database migration or new secrets are needed. For subsequent deployments use upgrade.json, not the old pilot.json. The previous CREATE_CODE is unused. Preserve the existing vault key. The status endpoint should report the version in web/version.js, ready true and at least one provider enabled. Other operators should deploy to their own accounts and use their own domain.
 
 ## New deployment only
 

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#244862"><title>Life Recalled</title>
+<meta name="theme-color" content="#244862"><link rel="stylesheet" href="/brand.css"><title>Life Recalled</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/192.png"><link rel="stylesheet" href="/style.css">
 <header><img src="/logo.png" alt="Life Recalled"><nav id="nav" hidden><button id="manage">Manage memorial</button><button id="exit">Close memorial</button></nav></header>
 <main>
@@ -24,6 +24,9 @@
 <div class="bar"><h2>Shared memories</h2><button id="refresh">Refresh</button><button id="download">↓ Download all (.zip)</button></div>
 <div class="bar"><nav id="filters"></nav><button id="clear" hidden>Clear selection</button></div>
 <div id="grid"></div><section id="empty"><h2>Share a moment you remember</h2><p>Add a favorite photo, a home movie or the sound of their voice.</p></section>
-<footer>Anyone with this memorial’s invitation can view, download and add originals. Photos may include location data. Only contribute media you have permission to share.</footer></div>
+<div class="privacy">Anyone with this memorial’s invitation can view, download and add originals. Photos may include location data. Only contribute media you have permission to share.</div></div>
 </main><dialog id="modal"><div class="bar"><h2 id="heading"></h2><button id="close" aria-label="Close">✕</button></div><div id="body"></div></dialog>
-<script type="module" src="/app.js"></script></html>
+<script type="module" src="/app.js"></script><footer class="arteziq-foot" id="footNote">
+<span class="az-word">ART<span class="az-gold">EZ</span>IQ</span>
+<span class="az-dot" aria-hidden="true">•</span> Life Recalled <span class="az-dot" aria-hidden="true">•</span> <span id="footVersion" class="az-ver"></span>
+</footer><script type="module" src="/brand.js"></script></html>

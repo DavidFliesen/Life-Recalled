@@ -1,3 +1,4 @@
+import {VERSION} from './web/version.js'
 // One capability pair and one encrypted provider grant per memorial.
 const enc = new TextEncoder()
 const hex = data => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2,'0')).join('')
@@ -82,7 +83,7 @@ async function route(r,e,ctx){
  const sql=(q,...a)=>a.length?e.DB.prepare(q).bind(...a):e.DB.prepare(q)
  const ready=!!(e.DB && e.VAULT_KEY?.length>=32 && e.START_LIMIT)
  const enabled=p=>!!(provider(e,p).secret && provider(e,p).id)
- if(path==='/api/status')return json({version:'0.3',ready,google:enabled('google'),dropbox:enabled('dropbox'),maxFile,maxPage})
+ if(path==='/api/status')return json({version:VERSION,ready,google:enabled('google'),dropbox:enabled('dropbox'),maxFile,maxPage})
  requireThat(ready,'Organizer setup is incomplete. Check the Cloudflare secrets and D1 binding.',503)
  const post=r.method==='POST'
  if(post)requireThat(r.headers.get('origin')===origin)

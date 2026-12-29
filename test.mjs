@@ -32,6 +32,14 @@ async function call(path,key,body,headers={}){
  const req=new Request(origin+'/api/'+path,{method:body?'POST':'GET',headers:{origin,Authorization:'Bearer '+key,...headers},body})
  return worker.fetch(req,env,{waitUntil(){}})
 }
+const {VERSION}=await import('./web/version.js')
+assert.match(VERSION,/^\d+\.\d+\.\d+$/)
+assert.equal((await (await call('status')).json()).version,VERSION)
+for(const file of ['index.html','web/index.html']){
+ const html=readFileSync(file,'utf8')
+ assert.equal(html.match(/id="footVersion"/g)?.length,1)
+ assert(html.includes('brand.js') && html.includes('brand.css'))
+}
 const post=(path,key,x={})=>call(path,key,JSON.stringify(x),{'Content-Length':String(JSON.stringify(x).length)})
 const count=()=>db.prepare('SELECT count(*) AS n FROM memorials').get().n
 const create=provider=>post('new',null,{name:'Test',dates:'',provider})
