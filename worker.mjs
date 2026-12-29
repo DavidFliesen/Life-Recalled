@@ -83,6 +83,17 @@ const types={
 const initialized=new WeakSet()
 async function route(r,e,ctx){
  const u=new URL(r.url), path=u.pathname, origin=u.origin, callback=origin+'/api/callback'
+ // Serve public policies inline, even if the asset binding supplies download headers.
+ const policy=/^\/(privacy|terms)(?:\.html|\/)?$/.exec(path)
+ if(policy && ['GET','HEAD'].includes(r.method)){
+  const asset=await e.ASSETS.fetch(new Request(origin+'/'+policy[1],{method:r.method}))
+  if(asset.status!==200)return asset
+  const headers=new Headers(asset.headers)
+  headers.set('Content-Type','text/html; charset=utf-8')
+  headers.set('Content-Disposition','inline')
+  headers.set('Cache-Control','no-cache')
+  return new Response(asset.body,{headers})
+ }
  if(!path.startsWith('/api/'))return e.ASSETS.fetch(r)
  const sql=(q,...a)=>a.length?e.DB.prepare(q).bind(...a):e.DB.prepare(q)
  const ready=!!(e.DB && e.VAULT_KEY?.length>=32 && e.START_LIMIT)

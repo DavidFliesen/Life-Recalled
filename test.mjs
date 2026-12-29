@@ -184,3 +184,20 @@ const zip=await archive([{name:'test.png'},{name:'test.png'}],()=>new Blob(['ori
 assert.equal(zip.size>200,true)
 if(process.argv[2])writeFileSync(process.argv[2],new Uint8Array(await zip.arrayBuffer()))
 console.log('PASS · both simulated providers, OAuth state, uploads, downloads, tenant boundaries, revocation, ordering, organizer deletion, ZIP')
+
+for(const slug of ['privacy','terms']){
+ const html=readFileSync('web/'+slug+'.html','utf8')
+ assert.match(html,/href="\/legal.css"/)
+ assert.doesNotMatch(html,/<style| style=/)
+ for(const suffix of ['', '/', '.html']){
+  const url='https://liferecalled.arteziq.com/'+slug
+  const result=await worker.fetch(new Request(url+suffix),{ASSETS:{fetch(req){
+   assert.equal(req.url,url)
+   return new Response(html,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment'}})
+  }}})
+  assert.equal(result.status,200)
+  assert.equal(result.headers.get('Content-Disposition'),'inline')
+  assert.match(result.headers.get('Content-Type'),/^text\/html/)
+  assert.equal(await result.text(),html)
+ }
+}

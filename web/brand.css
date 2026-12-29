@@ -5,3 +5,5 @@ body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
 .arteziq-foot .az-dot{color:#608277;margin:0 5px}
 .arteziq-foot .az-ver{color:#406658;white-space:nowrap}
 @media(max-width:360px){.arteziq-foot{font-size:11px}.arteziq-foot .az-dot{margin:0 2px}}
+
+.arteziq-foot .policy-link{display:inline-block;padding:12px 10px;color:#205b72;font:1rem system-ui,sans-serif;text-underline-offset:3px}
