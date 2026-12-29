@@ -1,2 +1,2 @@
 // Update once per release. Both footers and the Worker status use this value.
-export const VERSION = '0.3.3'
+export const VERSION = '0.4.0'
