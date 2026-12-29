@@ -16,3 +16,27 @@ figure button small{grid-area:1/1}
 #create[hidden]{display:none}
 #submit{font-weight:600;font-size:17px}
 #body input{margin:6px 0}
+
+/* Keep primary actions legible when pointer and keyboard states overlap. */
+button.primary:hover,button.primary:focus-visible{
+ color:#fff;background:#19415b;border-color:#19415b
+}
+button.primary:active{color:#fff;background:#102f46;border-color:#102f46}
+button.primary:disabled{
+ opacity:1;color:#fff;background:#526977;border-color:#526977;cursor:wait
+}
+
+/* Center the wordmark independently of organizer controls. */
+header{flex-direction:column;justify-content:center;gap:6px;padding-block:0}
+header img{display:block;width:152px;margin-block:-10px}
+header nav{justify-content:center;padding-bottom:8px}
+main{margin-block:14px}
+#welcome{padding-block:22px}
+#welcome p{margin:9px auto}
+#create{margin:16px auto 0;padding:22px}
+@media(max-width:700px){
+ header img{width:136px;margin-block:-8px}
+ main{margin-block:10px}
+ #welcome{padding-block:16px}
+ #create{padding:16px}
+}
