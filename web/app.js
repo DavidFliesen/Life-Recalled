@@ -21,7 +21,6 @@ function show(title,...els){
  $('heading').textContent=title;$('body').replaceChildren(...els);$('modal').showModal()
 }
 $('close').onclick=()=>$('modal').close()
-$('modal').onclose=()=>{if(view)URL.revokeObjectURL(view);$('body').replaceChildren()}
 window.onunhandledrejection=e=>{alert(e.reason.message||'Please try again.')}
 function link(token){
  const input=node('input');input.readOnly=true;input.value=location.origin+'/#'+token
@@ -79,17 +78,120 @@ const original=x=>api('file?id='+x.id)
 function save(blob,name){
  const a=node('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
+const modal=$('modal'),grid=$('grid')
+let current=null,moving=null,busy=false
+function leaveFull(){
+ modal.classList.remove('wide')
+ if(document.fullscreenElement===document.documentElement)document.exitFullscreen?.().catch(()=>{})
+}
+modal.onclose=()=>{
+ leaveFull();current=null
+ if(view)URL.revokeObjectURL(view)
+ view=null;$('body').replaceChildren()
+}
+const photos=()=>page.items.filter(x=>x.mime.startsWith('image/'))
+function stepPhoto(delta){
+ if(!current)return
+ const list=photos(),i=list.indexOf(current)
+ if(list[i+delta])preview(list[i+delta])
+}
+modal.addEventListener('keydown',e=>{
+ if(e.key==='ArrowLeft')stepPhoto(-1)
+ if(e.key==='ArrowRight')stepPhoto(1)
+})
+async function removePhoto(x,b){
+ if(busy||!page.owner)return
+ const detail=page.provider==='google'?'The uploaded copy will move to Google Drive Trash.':'The uploaded copy will be deleted from Dropbox.'
+ if(!confirm('Delete “'+x.name+'” from this memorial for everyone? '+detail+' This cannot be undone in Life Recalled.'))return
+ busy=true;b.disabled=true
+ try{
+  await api('delete',{item:x.id})
+  chosen.delete(x.id);modal.close()
+  page.items=page.items.filter(f=>f.id!==x.id);render()
+  note('Photo deleted.');await refresh()
+ }catch(e){alert(e.message)}
+ finally{busy=false;b.disabled=false}
+}
 async function preview(x){
- const msg=node('p','Opening original…');show(x.name,msg)
+ const photo=x.mime.startsWith('image/'),list=photos(),i=list.indexOf(x)
+ current=photo?x:null
+ if(view)URL.revokeObjectURL(view)
+ view=null
+ const msg=node('p','Opening original…'),tools=node('div')
+ tools.className='photoTools'
+ show(photo?'Photo '+(i+1)+' of '+list.length:x.name,msg,tools)
+ if(photo){
+  const back=button('‹ Previous',()=>stepPhoto(-1)),next=button('Next ›',()=>stepPhoto(1))
+  back.disabled=i===0;next.disabled=i===list.length-1
+  const toggle=button('',()=>{
+   if(modal.classList.contains('wide'))leaveFull()
+   else{
+    modal.classList.add('wide')
+    document.documentElement.requestFullscreen?.().catch(()=>{})
+   }
+   label()
+  })
+  function label(){toggle.textContent=modal.classList.contains('wide')?'Exit full screen':'Full screen'}
+  label()
+  if(list.length>1)tools.append(back,next)
+  tools.append(toggle)
+  if(page.owner && page.linked){
+   const del=button('Delete photo',()=>removePhoto(x,del))
+   del.className='danger';tools.append(del)
+  }
+ }
  try{
   const file=await original(x)
-  if(!msg.isConnected)return
-  const tag=x.mime.split('/')[0],media=node(tag==='image'?'img':tag)
-  media.controls=true;media.playsInline=true
+  if(!msg.isConnected||!modal.open)return
+  const media=node(photo?'img':x.mime.split('/')[0])
+  if(photo){
+   media.alt=x.name
+   let start
+   media.ontouchstart=e=>{start=e.touches.length===1?e.touches[0]:null}
+   media.ontouchmove=e=>{if(e.touches.length>1)start=null}
+   media.ontouchend=e=>{
+    if(!start)return
+    const end=e.changedTouches[0],dx=end.clientX-start.clientX
+    if(Math.abs(dx)>60 && Math.abs(dx)>2*Math.abs(end.clientY-start.clientY))stepPhoto(dx<0?1:-1)
+    start=null
+   }
+  }else{media.controls=true;media.playsInline=true}
   media.onerror=()=>media.replaceWith(node('p','This format cannot be previewed on this device. Download the original to view it.'))
   view=media.src=URL.createObjectURL(file)
-  msg.replaceWith(media,button('Download original',()=>save(file,x.name)))
+  msg.replaceWith(media)
+  tools.prepend(button('Download original',()=>save(file,x.name)))
  }catch(e){msg.textContent=e.message}
+}
+const options=node('div'),size=node('select'),caption=node('label','Previews '),hint=node('p')
+options.className='galleryOptions'
+size.setAttribute('aria-label','Preview size')
+for(const name of ['Small','Medium','Large'])size.append(new Option(name,name))
+size.value='Medium'
+try{size.value=localStorage.lrSize||'Medium'}catch{}
+size.onchange=()=>{grid.dataset.size=size.value;try{localStorage.lrSize=size.value}catch{}}
+size.onchange()
+const arrange=button('Reorder photos',()=>{
+ moving=moving===null?'':null
+ if(moving!==null)filter='image'
+ render()
+})
+caption.append(size);options.append(caption,arrange)
+hint.setAttribute('role','status')
+grid.before(options,hint)
+async function pick(x){
+ if(busy)return
+ if(!moving||moving===x.id){
+  moving=moving?'':x.id
+  for(const tile of grid.querySelectorAll('button'))tile.setAttribute('aria-pressed',String(tile.item.id===moving))
+  hint.textContent=moving?'Tap another photo to move this one to its position. Tap the same photo to cancel.':'Tap a photo to move it.'
+  return
+ }
+ busy=true;arrange.disabled=true
+ try{
+  await api('move',{from:moving,to:x.id})
+  moving='';await refresh();hint.textContent='Order saved for everyone. Tap another photo or choose Done.'
+ }catch(e){alert(e.message)}
+ finally{busy=false;arrange.disabled=false}
 }
 const queue=[]
 let running=0
@@ -117,6 +219,18 @@ function selection(){
 function render(){
  observer.disconnect();queue.length=0;urls.forEach(s=>URL.revokeObjectURL(s));urls=[]
  const rows=page.items
+ if(!page.owner||photos().length<2)moving=null
+ if(moving && !rows.some(x=>x.id===moving))moving=''
+ const sorting=moving!==null
+ arrange.hidden=!page.owner||photos().length<2
+ arrange.textContent=sorting?'Done':'Reorder photos'
+ arrange.className=sorting?'primary':''
+ hint.hidden=!sorting
+ hint.textContent=moving?'Tap the destination photo.':'Tap a photo to move it.'
+ $('filters').hidden=sorting
+ $('upload').hidden=sorting
+ grid.classList.toggle('sorting',sorting)
+ for(const id of chosen)if(!rows.some(x=>x.id===id))chosen.delete(id)
  selection()
  $('filters').replaceChildren()
  for(const [k,s] of [['','All'],['image','Photos'],['video','Videos'],['audio','Audio']]){
@@ -124,15 +238,16 @@ function render(){
   if(filter===k)b.className='active'
   $('filters').append(b)
  }
- const grid=$('grid');grid.replaceChildren()
+ grid.replaceChildren()
  for(const x of rows.filter(x=>x.mime.startsWith(filter))){
-  const card=node('figure'),box=node('input'),b=button('',()=>preview(x))
+  const card=node('figure'),box=node('input'),b=button('',()=>sorting?pick(x):preview(x))
   box.type='checkbox';box.checked=chosen.has(x.id);box.ariaLabel='Select '+x.name
   box.onchange=()=>{if(box.checked)chosen.add(x.id);else chosen.delete(x.id);selection()}
-  b.ariaLabel='Open '+x.name
+  box.hidden=sorting; b.ariaLabel=(sorting?'Move ':'Open ')+x.name
+  if(sorting)b.setAttribute('aria-pressed',String(x.id===moving))
   if(x.mime.startsWith('image')){
    b.append(node('small','Photo'));b.item=x
-   if(x.bytes<=6000000)observer.observe(b)
+   observer.observe(b)
   }else b.append(node('span',x.mime.startsWith('audio')?'♫':'▶'))
   card.append(box,b,node('figcaption',x.name));grid.append(card)
  }
