@@ -1,3 +1,4 @@
+import {VERSION} from './version.js'
 import {archive} from './zip.js'
 const $=id=>document.getElementById(id)
 const node=(tag,s='')=>{const x=document.createElement(tag);x.textContent=s;return x}
@@ -10,6 +11,20 @@ if(location.hash)sessionStorage.lr=key
 let currentGuest=''
 const result=new URLSearchParams(location.search).get('storage')
 history.replaceState(null,'','/')
+const intro=$('intro')
+if(intro&&!key&&!result&&!sessionStorage.lrIntro){
+ sessionStorage.lrIntro='seen'
+ intro.querySelector('.introFoot').textContent='ARTEZIQ • Life Recalled • v'+VERSION
+ intro.hidden=false
+ const dismiss=()=>{
+  intro.hidden=true
+  document.removeEventListener('keydown',skip)
+ }
+ function skip(event){if(['Escape','Tab','Enter',' '].includes(event.key))dismiss()}
+ document.addEventListener('keydown',skip)
+ intro.onclick=dismiss
+ setTimeout(dismiss,2850)
+}
 async function api(path,body,access=key){
  const headers=access?{Authorization:'Bearer '+access}:{}
  const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})

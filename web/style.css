@@ -28,14 +28,14 @@ button.primary:disabled{
 
 /* Center the wordmark independently of organizer controls. */
 header{flex-direction:column;justify-content:center;gap:6px;padding-block:0}
-header img{display:block;width:152px;margin-block:-10px}
+header img{display:block;width:clamp(176px,21vw,208px);height:auto;margin:6px auto 8px}
 header nav{justify-content:center;padding-bottom:8px}
 main{margin-block:14px}
 #welcome{padding-block:22px}
 #welcome p{margin:9px auto}
 #create{margin:16px auto 0;padding:22px}
 @media(max-width:700px){
- header img{width:136px;margin-block:-8px}
+ header img{width:168px;margin:6px auto 8px}
  main{margin-block:10px}
  #welcome{padding-block:16px}
  #create{padding:16px}
@@ -72,3 +72,15 @@ main{margin-block:14px}
 .storageChoice button[aria-pressed=true]{background:#26536c;color:white}
 .storageChoice.deleting button[aria-pressed=true]{background:#952733}
 .storageChoice.deleting input[type=range]{accent-color:#952733}
+
+body:has(#intro:not([hidden])){overflow:hidden}
+#intro,#intro:hover{position:fixed;inset:0;width:100%;height:100%;z-index:50;display:grid;place-items:center;border:0;border-radius:0;padding:0;overflow:hidden;color:#193850;background:radial-gradient(ellipse at 50% 44%,#fff 8%,transparent 62%),linear-gradient(130deg,#e2ecdf,#faf9f3 46%,#deebf3);animation:introExit .45s ease 2.4s forwards}
+.introArt{position:relative;isolation:isolate;display:grid;justify-items:center;gap:clamp(16px,3vh,32px);font:italic clamp(22px,min(5.7vw,5vh),38px)/1.25 Georgia,serif;animation:introRise .7s ease-out}
+.introArt:before{content:"";position:absolute;z-index:-1;top:43%;left:50%;transform:translate(-50%,-50%);width:min(108vw,83vh,770px);aspect-ratio:1;border-radius:50%;border:1px solid #648e8024;box-shadow:0 0 0 38px #ffffff38,0 0 0 39px #70998a18,0 0 0 84px #ffffff29,0 0 0 85px #70998a14}
+.introArt img{width:min(78vw,76vh,515px);height:auto}
+.introArt:after{content:"";width:136px;height:3px;border-radius:4px;background:linear-gradient(90deg,#89a67f,#346584) left center/0% 100% no-repeat,#e1e8e5;animation:introLine 2.4s ease forwards}
+.introFoot{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));font:12px monospace;letter-spacing:.4px;color:#405e68}
+@keyframes introLine{to{background-size:100% 100%}}
+@keyframes introRise{from{opacity:0;transform:translateY(9px)}}
+@keyframes introExit{to{opacity:0;visibility:hidden}}
+@media(prefers-reduced-motion:reduce){#intro,#intro:hover,.introArt,.introArt:after{animation:none}.introArt:after{background-size:100% 100%}}
