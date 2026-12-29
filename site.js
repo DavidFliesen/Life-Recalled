@@ -1,4 +1,4 @@
-const appOrigin = "https://life-recalled.dfliesen.workers.dev";
+const appOrigin = "https://liferecalled.arteziq.com";
 const button=document.getElementById('open')
 if(appOrigin==='https://liferecalled.arteziq.com'||/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/?$/i.test(appOrigin)){
  button.href=appOrigin
