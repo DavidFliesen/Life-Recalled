@@ -65,6 +65,7 @@ globalThis.fetch=async()=>new Response('Denied',{status:403})
 assert.match((await call(broken.cb,null,null,{cookie:broken.cookie})).headers.get('location'),/failed$/)
 globalThis.fetch=backup
 assert.equal(count(),0)
+const cleanups=[]
 let previous
 for(const provider of ['google','dropbox']){
  const otherPage=previous
@@ -78,7 +79,12 @@ for(const provider of ['google','dropbox']){
  assert.equal(count(),before+1)
  assert.match((await call(cb,null,null,{cookie})).headers.get('location'),/expired$/)
  assert.equal(count(),before+1)
+ const legacy=(provider==='google'?'a':'b').repeat(64)
+ db.prepare('UPDATE memorials SET guest=? WHERE provider=?').run(Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(legacy))).toString('hex'),provider)
+ assert.equal((await call('page',legacy)).status,200)
  const {guest}=await (await post('invite',owner)).json()
+ assert.match(guest,/^[A-Za-z0-9_-]{22}$/)
+ assert.equal((await call('page',legacy)).status,403)
  if(provider==='google'){
   for(const ownedByMe of [false,true]){
    const find=await flow(await post('find'))
@@ -135,10 +141,25 @@ for(const provider of ['google','dropbox']){
  assert.equal((await post('delete',owner,remove)).status,404)
  assert.equal((await gallery(guest)).used,12)
  assert.equal((await call('file?id='+photo.id,guest)).status,404)
- await post('invite',owner)
+ const replacement=await (await post('invite',owner)).json()
  assert.equal((await call('page',guest)).status,403)
  assert(!db.prepare('SELECT credential FROM memorials WHERE provider=?').get(provider).credential.includes('private-refresh'))
+ cleanups.push(async()=>{
+ const id=(await gallery(owner)).id
+ const destroy=(key,phrase)=>post('remove-memorial',key,{id,phrase})
+ const phrase='DELETE '+id.slice(-6).toUpperCase()
+ assert.equal((await destroy(replacement.guest,phrase)).status,403)
+ assert.equal((await destroy(owner,'DELETE')).status,400)
+ assert.equal((await gallery(owner)).items.length,2)
+ assert.equal((await destroy(owner,phrase)).status,200)
+ assert.equal((await call('page',owner)).status,403)
+ assert.equal((await call('page',replacement.guest)).status,403)
+ for(const table of ['gallery_order','items','approvals'])assert(!db.prepare('SELECT 1 FROM '+table+' WHERE page=?').get(id))
+ assert.equal(count(),before)
 }
+ )
+}
+for(const cleanup of cleanups.reverse())await cleanup()
 const zip=await archive([{name:'test.png'},{name:'test.png'}],()=>new Blob(['original']))
 assert.equal(zip.size>200,true)
 if(process.argv[2])writeFileSync(process.argv[2],new Uint8Array(await zip.arrayBuffer()))
