@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#244862"><title>Life Recalled</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/192.png"><link rel="stylesheet" href="/style.css">
+<header><img src="/logo.png" alt="Life Recalled"><nav id="nav" hidden><button id="manage">Manage memorial</button><button id="exit">Close memorial</button></nav></header>
+<main>
+<p id="status" role="status">Opening Life Recalled…</p>
+<section id="welcome" hidden><small>FAMILY COLLECTIONS</small><h1>A lifetime of memories</h1>
+<p>Bring photos, home movies and familiar voices together in one private collection.</p>
+<p>Contributing to a memorial? Open the invitation your family sent you.</p>
+<form id="create">
+<h2>Create a memorial</h2>
+<label>Full name<input id="person" required maxlength="90" autocomplete="off"></label>
+<label>Dates or years (optional)<input id="dates" maxlength="90"></label>
+<label>Store originals in<select id="provider"><option value="google">Google Drive</option><option value="dropbox">Dropbox</option></select></label>
+<label>Pilot creation code<input id="code" type="password" required autocomplete="off"></label>
+<button id="submit" class="primary">Create &amp; continue</button>
+</form></section>
+<div id="page" hidden>
+<section><small>IN LOVING MEMORY OF</small><h1 id="title"></h1><div id="years"></div>
+<div class="actions"><button id="upload" class="primary">＋ Add memories</button><button id="share">Invite family</button></div>
+<input hidden type="file" id="files" multiple accept="image/*,video/*,audio/*,.heic,.m4a,.mov"><div id="usage"></div>
+</section>
+<div class="bar"><h2>Shared memories</h2><button id="refresh">Refresh</button><button id="download">↓ Download all (.zip)</button></div>
+<div class="bar"><nav id="filters"></nav><button id="clear" hidden>Clear selection</button></div>
+<div id="grid"></div><section id="empty"><h2>Share a moment you remember</h2><p>Add a favorite photo, a home movie or the sound of their voice.</p></section>
+<footer>Anyone with this memorial’s invitation can view, download and add originals. Photos may include location data. Only contribute media you have permission to share.</footer></div>
+</main><dialog id="modal"><div class="bar"><h2 id="heading"></h2><button id="close" aria-label="Close">✕</button></div><div id="body"></div></dialog>
+<script type="module" src="/app.js"></script></html>

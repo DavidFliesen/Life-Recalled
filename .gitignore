@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+pilot.json
+.pilot-secrets.json
+.env*
+.dev.vars*
+dropbox.env
+data/
+.venv/
+__pycache__/

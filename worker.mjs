@@ -1,0 +1,194 @@
+// One capability pair and one encrypted provider grant per memorial.
+const enc = new TextEncoder()
+const hex = data => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2,'0')).join('')
+const rand = () => hex(crypto.getRandomValues(new Uint8Array(32)))
+const digest = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
+const json = Response.json.bind(Response)
+const now = () => Math.floor(Date.now()/1000)
+const maxFile = 75000000, maxPage = 2000000000
+function requireThat(ok, message='Please reopen your private link.', status=403) {
+ if (!ok) throw new Response(message,{status})
+}
+async function crypt(env,id,value,read=false) {
+ const key=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode(env.VAULT_KEY)),'AES-GCM',false,['encrypt','decrypt'])
+ const bytes=read?Uint8Array.from(atob(value),c=>c.charCodeAt(0)):null
+ const iv=read?bytes.slice(0,12):crypto.getRandomValues(new Uint8Array(12))
+ const params={name:'AES-GCM',iv,additionalData:enc.encode(id)}
+ if(read) return new TextDecoder().decode(await crypto.subtle.decrypt(params,key,bytes.slice(12)))
+ const sealed=await crypto.subtle.encrypt(params,key,enc.encode(value))
+ return btoa(String.fromCharCode(...iv,...new Uint8Array(sealed)))
+}
+function provider(e,p) {
+ if(p==='google') return {id:e.GOOGLE_ID,secret:e.GOOGLE_SECRET,auth:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token'}
+ if(p==='dropbox') return {id:e.DROPBOX_KEY,secret:e.DROPBOX_SECRET,auth:'https://www.dropbox.com/oauth2/authorize',token:'https://api.dropboxapi.com/oauth2/token'}
+ return {}
+}
+async function remote(url,opts) {
+ const res=await fetch(url,opts)
+ if(!res.ok){
+  await res.body?.cancel()
+  throw new Response(res.status===401?'Organizer must reconnect storage.':'Storage request failed ('+res.status+'). Check permissions, available space and connection.',{status:502})
+ }
+ return res
+}
+async function tokens(e,p,params) {
+ const cfg=provider(e,p)
+ const res=await remote(cfg.token,{method:'POST',body:new URLSearchParams({client_id:cfg.id,client_secret:cfg.secret,...params})})
+ return res.json()
+}
+const auth=t=>({Authorization:'Bearer '+t})
+const drive='https://www.googleapis.com/drive/v3/files'
+const dbx='https://content.dropboxapi.com/2/files/'
+const googleScope='https://www.googleapis.com/auth/drive.file'
+async function googleFile(token,id){
+ return (await remote(drive+'/'+encodeURIComponent(id)+'?fields=id,trashed,mimeType',{headers:auth(token)})).json()
+}
+async function folderFor(page,t){
+ const name='Life Recalled - '+page.id
+ if(page.provider==='google'){
+  if(page.folder){
+   const f=await googleFile(t,page.folder)
+   requireThat(!f.trashed && f.mimeType==='application/vnd.google-apps.folder','Reconnect the original Drive account and restore the memorial folder.',409)
+   return f.id
+  }
+  return (await (await remote(drive,{method:'POST',headers:{...auth(t),'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder'})})).json()).id
+ }
+ const path='/'+name
+ const res=await remote('https://api.dropboxapi.com/2/files/'+(page.folder?'get_metadata':'create_folder_v2'),{method:'POST',headers:{...auth(t),'Content-Type':'application/json'},body:JSON.stringify({path:page.folder||path})})
+ const info=await res.json()
+ return page.folder?info.id:info.metadata.id
+}
+async function store(page,t,id,mime,body,bytes){
+ const headers=auth(t)
+ if(page.provider==='google'){
+  const init=await remote('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id',{method:'POST',headers:{...headers,'Content-Type':'application/json','X-Upload-Content-Type':mime,'X-Upload-Content-Length':String(bytes)},body:JSON.stringify({name:id,parents:[page.folder]})})
+  const url=init.headers.get('location')
+  requireThat(url && new URL(url).origin==='https://www.googleapis.com','Drive session unavailable',502)
+  return (await (await remote(url,{method:'PUT',headers:{...headers,'Content-Type':mime},body})).json()).id
+ }
+ const meta=await (await remote('https://api.dropboxapi.com/2/files/get_metadata',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({path:page.folder})})).json()
+ requireThat(meta.id===page.folder && meta.path_lower && /^\/life recalled - [a-f0-9]{24}$/.test(meta.path_lower),'Restore the original Dropbox folder name and location.',409)
+ const args={path:meta.path_lower+'/'+id,mode:'add',autorename:false,mute:true}
+ return (await (await remote(dbx+'upload',{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream','Dropbox-API-Arg':JSON.stringify(args)},body})).json()).id
+}
+const types={
+ jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',
+ mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',
+ m4a:'audio/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac'
+}
+async function route(r,e,ctx){
+ const u=new URL(r.url), path=u.pathname, origin=u.origin, callback=origin+'/api/callback'
+ if(!path.startsWith('/api/'))return e.ASSETS.fetch(r)
+ const sql=(q,...a)=>a.length?e.DB.prepare(q).bind(...a):e.DB.prepare(q)
+ const ready=!!(e.DB && e.VAULT_KEY?.length>=32 && e.CREATE_CODE?.length>=16)
+ const enabled=p=>!!(provider(e,p).secret && provider(e,p).id)
+ if(path==='/api/status')return json({ready,google:enabled('google'),dropbox:enabled('dropbox'),maxFile,maxPage})
+ requireThat(ready,'Organizer setup is incomplete. Check the Cloudflare secrets and D1 binding.',503)
+ const post=r.method==='POST'
+ if(post)requireThat(r.headers.get('origin')===origin)
+ const input=async()=>{
+  requireThat(Number(r.headers.get('content-length')||99999)<4096,'Invalid request',400)
+  return r.json()
+ }
+ if(post && path==='/api/new'){
+  const {name,dates,provider:p,code}=await input()
+  requireThat(await digest(code)===await digest(e.CREATE_CODE),'Check your organizer creation code.')
+  requireThat(enabled(p)&&typeof name==='string'&&name.trim()&&name.length<=90&&typeof dates==='string'&&dates.length<=90,'Check the name, dates and provider.',400)
+  const owner=rand(),id=rand().slice(0,24)
+  await sql('INSERT INTO memorials(id,name,dates,owner,provider) VALUES(?,?,?,?,?)',id,name.trim(),dates,await digest(owner),p).run()
+  return json({owner})
+ }
+ if(!post && path==='/api/callback'){
+  const nonce=r.headers.get('Cookie')?.match(/(?:^|; *)lrstate=([a-f0-9]{64})/)?.[1]
+  requireThat(nonce,'Restart the connection from your management link.',400)
+  const approval=await sql('DELETE FROM approvals WHERE state=? AND browser=? AND expires>? RETURNING page',await digest(u.searchParams.get('state')||''),await digest(nonce),now()).first()
+  requireThat(approval,'Connection expired. Reopen your management link.',400)
+  const page=await sql('SELECT * FROM memorials WHERE id=?',approval.page).first()
+  let result='cancelled'
+  if(u.searchParams.has('code')){
+   try{
+    const t=await tokens(e,page.provider,{grant_type:'authorization_code',code:u.searchParams.get('code'),redirect_uri:callback})
+    requireThat(t.refresh_token && t.access_token)
+    const folder=await folderFor(page,t.access_token)
+    requireThat(folder && (!page.folder || folder===page.folder))
+    await sql('UPDATE memorials SET folder=?,credential=? WHERE id=? AND folder IS ? AND credential IS ?',folder,await crypt(e,page.id,t.refresh_token),page.id,page.folder,page.credential).run()
+    result='connected'
+   }catch{result='failed'}
+  }
+  return new Response(null,{status:303,headers:{Location:origin+'/?storage='+result,'Set-Cookie':'lrstate=; HttpOnly; Secure; SameSite=Lax; Path=/api/callback; Max-Age=0'}})
+ }
+ const token=(r.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1]
+ requireThat(token)
+ const h=await digest(token)
+ const page=await sql('SELECT * FROM memorials WHERE owner=? OR guest=?',h,h).first()
+ requireThat(page)
+ const owner=page.owner===h,id=page.id,p=page.provider
+ if(post && path==='/api/connect'){
+  requireThat(owner && enabled(p))
+  const state=rand(),nonce=rand(),cfg=provider(e,p)
+  await e.DB.batch([sql('DELETE FROM approvals WHERE page=? OR expires<=?',id,now()),sql('INSERT INTO approvals VALUES(?,?,?,?)',await digest(state),id,await digest(nonce),now()+600)])
+  const params=new URLSearchParams({response_type:'code',client_id:cfg.id,redirect_uri:callback,state,...(p==='google'?{access_type:'offline',prompt:'consent select_account',scope:googleScope}:{token_access_type:'offline'})})
+  return json({url:cfg.auth+'?'+params},{headers:{'Set-Cookie':'lrstate='+nonce+'; Secure; HttpOnly; SameSite=Lax; Path=/api/callback; Max-Age=600'}})
+ }
+ if(post && path==='/api/disconnect'){
+  requireThat(owner)
+  await e.DB.batch([sql('DELETE FROM approvals WHERE page=?',id),sql('UPDATE memorials SET credential=NULL,guest=NULL WHERE id=?',id)])
+  return json(true)
+ }
+ if(post && path==='/api/invite'){
+  requireThat(owner && page.credential)
+  const guest=rand()
+  await sql('UPDATE memorials SET guest=? WHERE id=?',await digest(guest),id).run()
+  return json({guest})
+ }
+ if(!post && path==='/api/page'){
+  const items=await sql('SELECT id,name,mime,bytes FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
+  return json({owner,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items:items.results})
+ }
+ requireThat(page.credential,'The organizer needs to connect storage.',409)
+ const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
+ if(post && path==='/api/upload'){
+  const name=(u.searchParams.get('name')||'').replace(/[^\p{L}\p{N} ()._-]/gu,'_').trim()
+  const ext=name.split('.').pop().toLowerCase(),mime=Object.hasOwn(types,ext)&&types[ext]
+  const n=Number(r.headers.get('Content-Length'))
+  requireThat(mime && name.includes('.') && name.length<=160,'Unsupported format or long filename.',415)
+  requireThat(Number.isSafeInteger(n)&&n>0&&n<=maxFile&&r.body&&!r.headers.has('content-encoding'),'Choose a nonempty file up to 75 MB.',413)
+  const f=rand().slice(0,32)
+  const reserved=await sql('UPDATE memorials SET used=used+? WHERE id=? AND used+?<=? RETURNING used',n,id,n,maxPage).first()
+  requireThat(reserved,'This collection has reached its 2 GB pilot limit.',413)
+  try {
+   // Preserve the known content length through the Worker without buffering the file.
+   const stream=new FixedLengthStream(n)
+   const t=await access()
+   const pipe=r.body.pipeTo(stream.writable)
+   ctx.waitUntil(pipe.catch(()=>{}))
+   let remoteId
+   try{remoteId=await store(page,t,f+'.'+ext,mime,stream.readable,n)}catch(err){await stream.readable.cancel().catch(()=>{});throw err}
+   await pipe
+   requireThat(remoteId,'No storage confirmation',502)
+   await sql('INSERT INTO items VALUES(?,?,?,?,?,?,?)',f,id,name,mime,n,remoteId,now()).run()
+   return json({id:f})
+  }catch(err){
+   await sql('UPDATE memorials SET used=used-? WHERE id=?',n,id).run()
+   throw err
+  }
+ }
+ if(!post && path==='/api/file'){
+  const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,u.searchParams.get('id')||'').first()
+  requireThat(file,'File unavailable',404)
+  const headers=auth(await access())
+  const res=p==='google'?await remote(drive+'/'+encodeURIComponent(file.remote)+'?alt=media',{headers}):await remote(dbx+'download',{method:'POST',headers:{...headers,'Dropbox-API-Arg':JSON.stringify({path:file.remote})}})
+  return new Response(res.body,{headers:{'Content-Type':file.mime,'Content-Disposition':'attachment','Cache-Control':'no-store'}})
+ }
+ throw new Response('Unknown endpoint',{status:404})
+}
+export default {async fetch(r,e,ctx){
+ let res
+ try{res=await route(r,e,ctx)}catch(err){res=err instanceof Response?err:new Response('Request failed. Check storage setup and try again.',{status:500})}
+ const out=new Response(res.body,res)
+ out.headers.set('Referrer-Policy','no-referrer')
+ out.headers.set('X-Content-Type-Options','nosniff')
+ out.headers.set('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+ if(new URL(r.url).pathname.startsWith('/api/'))out.headers.set('Cache-Control','private, no-store')
+ return out
+}}

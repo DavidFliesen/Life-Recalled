@@ -1,3 +1,14 @@
+# Life Recalled 0.2
+Private family collections. Each organizer chooses Google Drive or Dropbox and connects their own account. Invitees can view, upload and download without a provider login.
+
+**[Start here — deployment and family walkthrough](SETUP.md)**
+
+GitHub Pages serves the introduction at the root. Cloudflare Workers serves web/ plus the API in worker.mjs. D1 stores the index and encrypted grants. The older Python prototype is preserved below for local-only use. Do not mix its setup with 0.2.
+
+---
+
+## Archived v0.1 instructions
+
 # Life Recalled • private family pilot
 ## Try it locally
 Extract the entire ZIP into a private, persistent folder. Use Python 3.12 with pip and internet for setup. Windows users can run Start-Windows.bat with the Python launcher installed. On Mac, open Terminal in this folder and run bash Start-Mac.command. Keep the terminal open. Stop with Ctrl+C. For later offline launches run launch.py with the virtual environment's Python. The scripts install dependencies locally and open the organizer page. If the browser does not open, use the private URL in the terminal. Never share that URL. Anyone with it controls every page.
@@ -30,3 +41,4 @@ On iPad or iPhone open the hosted address in Safari and use Share → Add to Hom
 
 ## Verification
 Run python test_server.py in the environment. The test uses an isolated directory and mocked Dropbox. For device acceptance check upload, playback, checkbox selection, ZIP extraction, guest link revocation and home-screen launch on real devices. Browser and live Dropbox verification are outstanding.
+
