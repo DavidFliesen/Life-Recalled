@@ -151,7 +151,27 @@ for(const provider of ['google','dropbox']){
  assert.equal((await destroy(replacement.guest,phrase)).status,403)
  assert.equal((await destroy(owner,'DELETE')).status,400)
  assert.equal((await gallery(owner)).items.length,2)
- assert.equal((await destroy(owner,phrase)).status,200)
+ const files=(await gallery(owner)).items.map(x=>x.id)
+ const request={id,phrase,mode:'delete',files}
+ assert.equal((await post('remove-files',replacement.guest,request)).status,403)
+ assert.equal((await post('remove-files',owner,{...request,files:['unknown']})).status,409)
+ assert.equal((await post('remove-memorial',owner,request)).status,409)
+ globalThis.fetch=async()=>new Response('offline',{status:503})
+ assert.equal((await post('remove-files',owner,request)).status,502)
+ assert.equal((await gallery(owner)).items.length,2)
+ globalThis.fetch=backup
+ if(provider==='google'){
+  assert.equal((await post('remove-files',owner,request)).status,200)
+  assert.equal((await gallery(owner)).items.length,0)
+  db.prepare('UPDATE memorials SET used=1 WHERE id=?').run(id)
+  assert.equal((await post('remove-memorial',owner,request)).status,409)
+  db.prepare('UPDATE memorials SET used=0 WHERE id=?').run(id)
+  assert.equal((await post('remove-memorial',owner,request)).status,200)
+ }else{
+  globalThis.fetch=async()=>{throw Error('Keep must never touch cloud files')}
+  assert.equal((await destroy(owner,phrase)).status,200)
+  globalThis.fetch=backup
+ }
  assert.equal((await call('page',owner)).status,403)
  assert.equal((await call('page',replacement.guest)).status,403)
  for(const table of ['gallery_order','items','approvals'])assert(!db.prepare('SELECT 1 FROM '+table+' WHERE page=?').get(id))
