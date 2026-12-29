@@ -10,8 +10,8 @@ if(location.hash)sessionStorage.lr=key
 let currentGuest=''
 const result=new URLSearchParams(location.search).get('storage')
 history.replaceState(null,'','/')
-async function api(path,body){
- const headers=key?{Authorization:'Bearer '+key}:{}
+async function api(path,body,access=key){
+ const headers=access?{Authorization:'Bearer '+access}:{}
  const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
  if(!res.ok)throw Error((await res.text()).slice(0,200))
  if(path.startsWith('file?'))return res.blob()
@@ -59,8 +59,26 @@ function listMine(){
    listMine()
   }))
   if(!pinned[id])row.append(button('Forget',()=>{remember('sessionStorage',id,null);listMine()}))
-  list.append(row,node('div',identifier(id,entry.total)))
+  const remove=button('Delete memorial…',async()=>{
+   const buttons=list.querySelectorAll('button')
+   buttons.forEach(b=>b.disabled=true)
+   try{
+    const target=await api('page',undefined,access)
+    if(!target.owner||target.id!==id)throw Error('Open the organizer link to manage this memorial.')
+    confirmRemoval(target,access,true)
+   }catch(err){alert(err.message)}
+   finally{buttons.forEach(b=>b.disabled=false)}
+  })
+  remove.style.color='#952733'
+  remove.style.background='#fff'
+  remove.title='Folder ending '+id.slice(-6).toUpperCase()
+  row.append(remove)
+  const group=node('div')
+  group.style.cssText='margin:14px auto;padding:10px 8px 14px;border-radius:16px;background:#ffffffb8;max-width:850px'
+  group.append(row,node('div',identifier(id,entry.total)))
+  list.append(group)
  }
+ if(list.children.length)list.append(node('p','Forget only removes a shortcut from this browser. Delete memorial permanently removes the page for everyone.'))
  $('library').hidden=!list.children.length&&!config.google
  $('find').hidden=!config.google
 }
@@ -82,13 +100,13 @@ function manage(){
    await api('disconnect',{});currentGuest='';$('modal').close();await refresh()
   }
  }))
- const remove=button('Delete memorial…',confirmRemoval)
+ const remove=button('Delete memorial…',()=>confirmRemoval(page,key))
  remove.style.color='#952733'
  controls.push(node('hr'),remove)
  show('Manage memorial',...controls)
 }
-function confirmRemoval(){
- const {id,name,items,provider:storage}=page
+function confirmRemoval(target,access,home=false){
+ const {id,name,items,provider:storage}=target
  const phrase='DELETE '+id.slice(-6).toUpperCase()
  const label=node('label','Type '+phrase+' to confirm')
  const field=node('input')
@@ -101,10 +119,10 @@ function confirmRemoval(){
  const slider=node('input')
  slider.type='range';slider.min='0';slider.max='1';slider.step='1';slider.value='0'
  slider.setAttribute('aria-label','Uploaded files in '+title)
- slider.disabled=!page.linked||!items.length
+ slider.disabled=!target.linked||!items.length
  const detail=node('p')
  detail.setAttribute('aria-live','polite')
- const cancel=button('Cancel',manage)
+ const cancel=button('Cancel',home?()=>$('modal').close():manage)
  const submit=button('Permanently delete memorial',async()=>{
   const deleting=slider.value==='1'
   if(deleting&&!confirm('Delete all '+items.length+' uploaded files for '+name+' from '+title+' and permanently delete the memorial?'))return
@@ -117,10 +135,10 @@ function confirmRemoval(){
    if(deleting){
     for(let i=0;i<items.length;i+=10){
      detail.textContent='Deleting uploads · '+i+' of '+items.length+' complete. Keep this window open.'
-     await api('remove-files',{...request,files:items.slice(i,i+10).map(item=>item.id)})
+     await api('remove-files',{...request,files:items.slice(i,i+10).map(item=>item.id)},access)
     }
    }
-   await api('remove-memorial',request)
+   await api('remove-memorial',request,access)
    for(const area of ['localStorage','sessionStorage'])remember(area,id,null)
    sessionStorage.removeItem('lr')
    location.replace('/?storage='+(deleting?'filesremoved':'removed'))
@@ -128,7 +146,7 @@ function confirmRemoval(){
    lock(false)
    alert(err.message+(deleting?' Some uploads may already have been removed. Refresh before retrying.':''))
    $('modal').close()
-   await refresh()
+   if(!home)await refresh()
   }finally{$('modal').removeEventListener('cancel',prevent)}
  })
  const keep=button('Keep',()=>{slider.value='0';update()})
@@ -143,7 +161,7 @@ function confirmRemoval(){
   remove.disabled=slider.disabled
   detail.textContent=deleting?
    (storage==='google'?'All memorial uploads will move to Google Drive Trash.':'All memorial uploads will be deleted from Dropbox.')+' The folder and any other files will stay in place.':
-   'The folder and original files will stay in '+title+'.'+(!page.linked?' Reconnect storage first to delete uploads.':'')
+   'The folder and original files will stay in '+title+'.'+(!target.linked?' Reconnect storage first to delete uploads.':'')
   field.value=''
   submit.disabled=true
  }
