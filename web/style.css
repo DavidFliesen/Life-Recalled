@@ -65,3 +65,10 @@ main{margin-block:14px}
  .photoTools{gap:5px}
  .photoTools button{font-size:13px;padding:8px}
 }
+
+.storageChoice{display:flex;align-items:center;justify-content:center;gap:4px;margin:8px 0;background:#f1f5f6;border-radius:14px;padding:4px}
+.storageChoice input[type=range]{width:90px;min-width:48px;height:44px;padding:0;accent-color:#26536c}
+.storageChoice button{background:transparent;border:none;padding:10px;color:#244862}
+.storageChoice button[aria-pressed=true]{background:#26536c;color:white}
+.storageChoice.deleting button[aria-pressed=true]{background:#952733}
+.storageChoice.deleting input[type=range]{accent-color:#952733}
