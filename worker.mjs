@@ -17,7 +17,10 @@ async function crypt(env,id,value,read=false) {
  const params={name:'AES-GCM',iv,additionalData:enc.encode(id)}
  if(read) return new TextDecoder().decode(await crypto.subtle.decrypt(params,key,bytes.slice(12)))
  const sealed=await crypto.subtle.encrypt(params,key,enc.encode(value))
- return btoa(String.fromCharCode(...iv,...new Uint8Array(sealed)))
+ let raw=String.fromCharCode(...iv)
+ const data=new Uint8Array(sealed)
+ for(let i=0;i<data.length;i+=8192)raw+=String.fromCharCode(...data.subarray(i,i+8192))
+ return btoa(raw)
 }
 function provider(e,p) {
  if(p==='google') return {id:e.GOOGLE_ID,secret:e.GOOGLE_SECRET,auth:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token'}
@@ -101,8 +104,23 @@ async function route(r,e,ctx){
    sql('DELETE FROM approvals WHERE page=? OR expires<=?',value,now()),
    sql('INSERT INTO approvals VALUES(?,?,?,?)',hash,value,await digest(nonce),now()+600)
   ])
-  const params=new URLSearchParams({response_type:'code',client_id:cfg.id,redirect_uri:callback,state,...(p==='google'?{access_type:'offline',prompt:'consent select_account',scope:googleScope}:{token_access_type:'offline'})})
+  const params=new URLSearchParams({response_type:'code',client_id:cfg.id,redirect_uri:callback,state,...(p==='google'?{access_type:draft?.findOnly?'online':'offline',prompt:draft?.findOnly?'select_account':'consent select_account',scope:googleScope}:{token_access_type:'offline'})})
   return json({url:cfg.auth+'?'+params},{headers:{'Set-Cookie':'lrstate='+nonce+'; Secure; HttpOnly; SameSite=Lax; Path=/api/callback; Max-Age=600'}})
+ }
+ if(post && path==='/api/find'){
+  requireThat(enabled('google'))
+  const limit=await e.START_LIMIT.limit({key:await digest(r.headers.get('CF-Connecting-IP')||'unknown')})
+  requireThat(limit.success,'Please wait a minute before trying again.',429)
+  return authorize('google',null,{provider:'google',findOnly:true})
+ }
+ const receiptCookie='; Secure; HttpOnly; SameSite=Strict; Path=/api/mine; Max-Age='
+ if(post && path==='/api/mine'){
+  const receipt=r.headers.get('Cookie')?.match(/(?:^|; *)lrfind=([a-f0-9]{64})/)?.[1]
+  requireThat(receipt,'Please sign in again to find your memorials.')
+  const hash=await digest(receipt)
+  const record=await sql("DELETE FROM approvals WHERE state=? AND browser='found' AND expires>? RETURNING page",hash,now()).first()
+  requireThat(record,'Search expired. Please try again.')
+  return json(JSON.parse(await crypt(e,'found:'+hash,record.page,true)),{headers:{'Set-Cookie':'lrfind='+receiptCookie+'0'}})
  }
  if(post && path==='/api/new'){
   const {name,dates,provider:p}=await input()
@@ -127,6 +145,31 @@ async function route(r,e,ctx){
    const page=fresh?JSON.parse(await crypt(e,hash,approval.page.slice(4),true)):
     await sql('SELECT * FROM memorials WHERE id=?',approval.page).first()
    const t=await tokens(e,page.provider,{grant_type:'authorization_code',code:u.searchParams.get('code'),redirect_uri:callback})
+   if(fresh && page.findOnly){
+    requireThat(t.access_token)
+    const matches=[]
+    const query=new URLSearchParams({q:"trashed = false and 'me' in owners and mimeType = 'application/vnd.google-apps.folder'",fields:'nextPageToken,files(id,ownedByMe)',pageSize:'100',spaces:'drive'})
+    for(let n=0; ;n++){
+     requireThat(n<10)
+     const data=await (await remote(drive+'?'+query,{headers:auth(t.access_token)})).json()
+     const ids=data.files.filter(f=>f.ownedByMe===true && f.id).map(f=>f.id)
+     if(ids.length){
+      const rows=await sql("SELECT id,owner,name,dates FROM memorials WHERE provider='google' AND credential IS NOT NULL AND folder IN ("+ids.map(()=>'?').join(',')+")",...ids).all()
+      for(const {id,owner,name,dates} of rows.results){
+       const key='org.'+await crypt(e,'organizer-v1',JSON.stringify({id,owner}))
+       matches.push({id,name,dates,key})
+      }
+     }
+     if(!data.nextPageToken)break
+     query.set('pageToken',data.nextPageToken)
+    }
+    // Redeem once from this browser. No account data or management links in the URL.
+    const receipt=rand(), lookup=await digest(receipt)
+    await sql('INSERT INTO approvals VALUES(?,?,?,?)',lookup,await crypt(e,'found:'+lookup,JSON.stringify(matches)),'found',now()+300).run()
+    const response=finish('found')
+    response.headers.append('Set-Cookie','lrfind='+receipt+receiptCookie+'300')
+    return response
+   }
    requireThat(t.refresh_token && t.access_token)
    const folder=await folderFor(page,t.access_token)
    requireThat(folder && (!page.folder || folder===page.folder))
@@ -140,12 +183,22 @@ async function route(r,e,ctx){
    return finish(updated?'connected':'failed')
   }catch{return finish('failed')}
  }
- const token=(r.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1]
- requireThat(token)
- const h=await digest(token)
- const page=await sql('SELECT * FROM memorials WHERE owner=? OR guest=?',h,h).first()
+ const bearer=r.headers.get('Authorization')||''
+ let page,owner
+ if(bearer.startsWith('Bearer org.')){
+  let proof
+  try{proof=JSON.parse(await crypt(e,'organizer-v1',bearer.slice(11),true))}catch{requireThat(false)}
+  page=await sql("SELECT * FROM memorials WHERE id=? AND owner=? AND provider='google'",proof.id,proof.owner).first()
+  owner=true
+ }else{
+  const token=bearer.match(/^Bearer ([a-f0-9]{64})$/)?.[1]
+  requireThat(token)
+  const h=await digest(token)
+  page=await sql('SELECT * FROM memorials WHERE owner=? OR guest=?',h,h).first()
+  owner=page?.owner===h
+ }
  requireThat(page)
- const owner=page.owner===h,id=page.id,p=page.provider
+ const id=page.id,p=page.provider
  if(post && path==='/api/connect'){
   requireThat(owner && enabled(p))
   return authorize(p,id)
@@ -185,7 +238,7 @@ async function route(r,e,ctx){
    requireThat(changed,'Order changed. Refresh and try again.',409)
    return json(true)
   }
-  return json({owner,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
+  return json({owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
  const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
