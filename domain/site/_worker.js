@@ -12,6 +12,9 @@ export default {
   // Check the live Worker before changing DNS. Never forward visitor data here.
   if (url.hostname === 'arteziq-liferecalled.pages.dev' &&
       url.pathname === '/api/status' && request.method === 'GET') {
+   if (!env.GALLERY) return new Response('GALLERY is missing from this Pages deployment.', {
+    status: 503, headers: {'Cache-Control':'no-store'}
+   })
    try {
     const res = await env.GALLERY.fetch(new Request('https://liferecalled.arteziq.com/api/status'))
     if (!res.ok) return unavailable()
