@@ -90,6 +90,7 @@ async function photoName(sql,page,ext){
  const {last}=await sql('INSERT INTO photo_numbers(page,last) VALUES (?,1) ON CONFLICT(page) DO UPDATE SET last=last+1 RETURNING last',page.id).first()
  return stem+'-'+String(last).padStart(4,'0')+'.'+ext
 }
+const removingTable='CREATE TABLE IF NOT EXISTS removing (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'
 const initialized=new WeakSet()
 async function route(r,e,ctx){
  const u=new URL(r.url), path=u.pathname, origin=u.origin, callback=origin+'/api/callback'
@@ -220,6 +221,9 @@ async function route(r,e,ctx){
  }
  requireThat(page)
  const id=page.id,p=page.provider
+ if(!initialized.has(e.DB))await sql(removingTable).run()
+ const removing=!!await sql('SELECT 1 FROM removing WHERE page=?',id).first()
+ if(removing)requireThat(owner && ['/api/page','/api/remove-files','/api/remove-memorial','/api/connect','/api/file'].includes(path),'Memorial deletion in progress.',409)
  const access=async()=> (await tokens(e,p,{grant_type:'refresh_token',refresh_token:await crypt(e,id,page.credential,true)})).access_token
  const deletionHeaders=async()=>({...auth(await access()),'Content-Type':'application/json'})
  async function removeFile(file,headers){
@@ -237,20 +241,28 @@ async function route(r,e,ctx){
  }
  if(post && (path==='/api/remove-memorial'||path==='/api/remove-files')){
   requireThat(owner)
-  const {id:target,phrase,mode='keep',files}=await input()
+  const {id:target,phrase,mode='keep',files,remaining}=await input()
   requireThat(target===id && phrase==='DELETE '+id.slice(-6).toUpperCase() && ['keep','delete'].includes(mode),'Check the confirmation code.',400)
   if(path==='/api/remove-files'){
    requireThat(mode==='delete' && page.credential && Array.isArray(files) && files.length>0 && files.length<=10)
    const rows=await sql('SELECT id,remote FROM items WHERE page=? AND id IN ('+files.map(()=>'?').join(',')+')',id,...files).all()
    requireThat(rows.results.length===files.length,'Gallery changed. Refresh before continuing.',409)
    const headers=await deletionHeaders()
+   // Freeze before the first cloud operation. Reservations include in-flight bytes.
+   if(!removing){
+    requireThat(Number.isSafeInteger(remaining)&&remaining>=files.length,'Refresh before deleting uploads.',409)
+    const locked=await sql(`INSERT OR IGNORE INTO removing SELECT id FROM memorials WHERE id=?
+     AND used=COALESCE((SELECT SUM(bytes) FROM items WHERE page=?),0)
+     AND (SELECT count(*) FROM items WHERE page=?)=? RETURNING page`,id,id,id,remaining).first()
+    requireThat(locked,'Gallery changed or uploads are in progress. Refresh and try again.',409)
+   }
    for(const file of rows.results)await removeFile(file,headers)
    return json(true)
   }
   // A concurrent upload reserves bytes before the cloud write. Never silently
   // leave new files behind when the organizer chose to remove every upload.
-  const condition=mode==='delete'?' AND used=0 AND NOT EXISTS (SELECT 1 FROM items WHERE page=?)':''
-  const args=mode==='delete'?[id,id]:[id]
+  const condition=mode==='delete'?' AND used=0 AND NOT EXISTS (SELECT 1 FROM items WHERE page=?)':' AND used=COALESCE((SELECT SUM(bytes) FROM items WHERE page=?),0)'
+  const args=[id,id]
   await e.DB.batch([
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
    sql('DELETE FROM memorials WHERE id=?'+condition,...args),
@@ -272,7 +284,8 @@ async function route(r,e,ctx){
   requireThat(owner && page.credential)
   const guest=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
    .replaceAll('+','-').replaceAll('/','_').slice(0,22)
-  await sql('UPDATE memorials SET guest=? WHERE id=?',await digest(guest),id).run()
+  const changed=await sql('UPDATE memorials SET guest=? WHERE id=? AND guest IS ? AND credential IS NOT NULL RETURNING id',await digest(guest),id,page.guest).first()
+  requireThat(changed,'The invitation changed. Refresh before replacing it.',409)
   return json({guest})
  }
  if(['/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
@@ -316,13 +329,13 @@ async function route(r,e,ctx){
     AND (SELECT count(*) FROM comments WHERE item=items.id)<500 RETURNING id`,rand(),author,message,now(),item,id).first()
    requireThat(added,'Comments are closed for this photo.',409)
   }
-  const {results}=await sql('SELECT id,author,message,created FROM comments WHERE item=? ORDER BY created DESC,rowid DESC',item).all()
+  const {results}=await sql('SELECT id,author,message,created FROM comments WHERE item=? ORDER BY created ASC,rowid ASC',item).all()
   return json({entries:results,paused:!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first(),locked:!!await sql('SELECT 1 FROM muted_photos WHERE item=?',item).first()})
  }
  if((!post && path==='/api/page') || (post && path==='/api/move')){
   if(post)requireThat(owner)
   const saved=await sql('SELECT sequence FROM gallery_order WHERE page=?',id).first()
-  const {results:items}=await sql('SELECT id,name,mime,bytes,(SELECT count(*) FROM comments WHERE item=items.id) AS commentCount FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
+  const {results:items}=await sql('SELECT id,name,mime,bytes,(SELECT count(*) FROM comments WHERE item=items.id) AS commentCount FROM items WHERE page=? ORDER BY created ASC,rowid ASC',id).all()
   if(saved){
    const rank=new Map(JSON.parse(saved.sequence).map((f,i)=>[f,i]))
    items.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))
@@ -340,7 +353,7 @@ async function route(r,e,ctx){
    return json(true)
   }
   const paused=!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first()
-  return json({paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
+  return json({removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
 
@@ -359,7 +372,7 @@ async function route(r,e,ctx){
   requireThat(mime && name.includes('.') && name.length<=160,'Unsupported format or long filename.',415)
   requireThat(Number.isSafeInteger(n)&&n>0&&n<=maxFile&&r.body&&!r.headers.has('content-encoding'),'Choose a nonempty file up to 75 MB.',413)
   const f=rand().slice(0,32)
-  const reserved=await sql('UPDATE memorials SET used=used+? WHERE id=? AND used+?<=? RETURNING used',n,id,n,maxPage).first()
+  const reserved=await sql('UPDATE memorials SET used=used+? WHERE id=? AND used+?<=? AND NOT EXISTS (SELECT 1 FROM removing WHERE page=?) RETURNING used',n,id,n,maxPage,id).first()
   requireThat(reserved,'This collection has reached its 2 GB pilot limit.',413)
   try {
    // Preserve the known content length through the Worker without buffering the file.
@@ -385,6 +398,24 @@ async function route(r,e,ctx){
   const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,u.searchParams.get('id')||'').first()
   requireThat(file,'File unavailable',404)
   const headers=auth(await access())
+  // Fetch a limited preview through the authorized provider. Never expose its URL.
+  if(u.searchParams.has('preview')&&file.mime.startsWith('image/')){
+   try{
+    let thumb
+    if(p==='google'){
+     const meta=await remote(drive+'/'+encodeURIComponent(file.remote)+'?fields=thumbnailLink',{headers})
+     const link=new URL((await meta.json()).thumbnailLink)
+     if(link.origin==='https://lh3.googleusercontent.com')
+      thumb=await fetch(link.href,{headers,redirect:'error'})
+    }else{
+     thumb=await fetch(dbx+'get_thumbnail_v2',{method:'POST',headers:{...headers,'Dropbox-API-Arg':JSON.stringify({resource:{'.tag':'path',path:file.remote},format:'jpeg',size:'w640h480'})}})
+    }
+    const type=thumb?.headers.get('content-type')?.split(';')[0]
+    if(thumb?.ok&&['image/jpeg','image/png','image/webp'].includes(type))
+     return new Response(thumb.body,{headers:{'Content-Type':type,'Cache-Control':'private, no-store'}})
+    await thumb?.body?.cancel()
+   }catch{/* A provider may still be generating a preview. */}
+  }
   const res=p==='google'?await remote(drive+'/'+encodeURIComponent(file.remote)+'?alt=media',{headers}):await remote(dbx+'download',{method:'POST',headers:{...headers,'Dropbox-API-Arg':JSON.stringify({path:file.remote})}})
   return new Response(res.body,{headers:{'Content-Type':file.mime,'Content-Disposition':'attachment','Cache-Control':'no-store'}})
  }

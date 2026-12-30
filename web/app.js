@@ -6,11 +6,17 @@ const button=(s,fn)=>{const b=node('button',s);b.onclick=fn;return b}
 const provider=p=>p==='google'?'Google Drive':'Dropbox'
 const note=s=>$('status').textContent=s
 const chosen=new Set()
-let key=location.hash.slice(1)||sessionStorage.lr||'',page,filter='',urls=[],view,config
+let key=location.hash.slice(1)||sessionStorage.lr||'',page,filter='',uploading=false,view,config
 if(location.hash)sessionStorage.lr=key
 let currentGuest=''
 const result=new URLSearchParams(location.search).get('storage')
 history.replaceState(null,'','/')
+// A second invitation can be a same-document navigation.
+window.addEventListener('hashchange',()=>{
+ if(!location.hash)return
+ document.body.inert=true
+ location.reload()
+})
 const intro=$('intro')
 if(intro&&!key&&!result&&!sessionStorage.lrIntro){
  sessionStorage.lrIntro='seen'
@@ -25,9 +31,9 @@ if(intro&&!key&&!result&&!sessionStorage.lrIntro){
  intro.onclick=dismiss
  setTimeout(dismiss,2850)
 }
-async function api(path,body,access=key){
+async function api(path,body,access=key,signal){
  const headers=access?{Authorization:'Bearer '+access}:{}
- const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
+ const res=await fetch('/api/'+path,{signal,method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
  if(!res.ok)throw Error((await res.text()).slice(0,200))
  if(path.startsWith('file?'))return res.blob()
  return res.json()
@@ -146,7 +152,7 @@ function confirmRemoval(target,access,home=false){
    if(deleting){
     for(let i=0;i<items.length;i+=10){
      detail.textContent='Deleting uploads · '+i+' of '+items.length+' complete. Keep this window open.'
-     await api('remove-files',{...request,files:items.slice(i,i+10).map(item=>item.id)},access)
+     await api('remove-files',{...request,remaining:items.length-i,files:items.slice(i,i+10).map(item=>item.id)},access)
     }
    }
    await api('remove-memorial',request,access)
@@ -155,7 +161,7 @@ function confirmRemoval(target,access,home=false){
    location.replace('/?storage='+(deleting?'filesremoved':'removed'))
   }catch(err){
    lock(false)
-   alert(err.message+(deleting?' Some uploads may already have been removed. Refresh before retrying.':''))
+   alert(err.message+(deleting?' Some uploads may already have been removed. Reopen Delete memorial to retry.':''))
    $('modal').close()
    if(!home)await refresh()
   }finally{$('modal').removeEventListener('cancel',prevent)}
@@ -182,7 +188,7 @@ function confirmRemoval(target,access,home=false){
  const options=items.length?[node('strong',title+' · Uploaded files'),choice,detail]:[node('p','No uploaded files. Your cloud folder will stay in place.')]
  show('Delete memorial?',node('h3',name),node('p',identifier(id,items.length)),
   node('p','This permanently deletes the page and disables all links. You cannot undo this.'),
-  ...options,cancel,submit)
+  ...(target.removing?[node('p','Deletion was interrupted. Choose Delete to finish removing uploads or Keep to retain the remaining files. Previously removed files are unaffected.')]:[]),...options,cancel,submit)
 }
 $('manage').onclick=manage
 function shareDialog(){
@@ -194,12 +200,17 @@ function shareDialog(){
  controls.push(button('Replace link',newInvite))
  show('Family invitation',...controls)
 }
+let inviting=false
 async function newInvite(){
+ if(inviting)return
  if(page.invited&&!confirm('Replace the family link? Previous invitations will stop working.'))return
- const {guest}=await api('invite',{})
- currentGuest=guest;page.invited=true
- $('share').textContent='Invite family'
- shareDialog()
+ inviting=true
+ try{
+  const {guest}=await api('invite',{})
+  currentGuest=guest;page.invited=true
+  $('share').textContent='Invite family'
+  shareDialog()
+ }catch(err){alert(err.message)}finally{inviting=false}
 }
 $('share').onclick=()=>currentGuest?shareDialog():newInvite()
 $('exit').onclick=()=>{sessionStorage.removeItem('lr');sessionStorage.removeItem('draft');location.replace('/')}
@@ -242,18 +253,19 @@ function discussion(x){
  const panel=node('div'),head=node('div'),list=node('div'),status=node('p','Loading comments…')
  panel.className='discussion';head.className='threadHead'
  status.setAttribute('role','status')
+ let pending=false
  const form=node('form'),author=node('input'),message=node('textarea'),submit=node('button','Post comment')
  author.required=message.required=true
  author.maxLength=80;message.maxLength=500;message.rows=3
- author.autocomplete='name'
+ author.autocomplete='name';author.name='author';message.name='message';submit.type='submit'
  const nameLabel=node('label','Your name (required)'),textLabel=node('label','Share a memory (required)')
  nameLabel.append(author);textLabel.append(message)
  form.append(nameLabel,textLabel,node('div','Everyone with the family link can see your name and comment.'),submit)
  form.hidden=true
  panel.append(head,status,form,list)
  async function load(action,body){
-  if(panel.inert)return
-  panel.inert=true
+  if(pending)return
+  pending=submit.disabled=true
   try{
    const data=await api(action+'?item='+x.id,body)
    x.commentCount=data.entries.length
@@ -275,7 +287,7 @@ function discussion(x){
     list.append(row)
    }
   }catch(e){status.textContent=e.message}
-  finally{panel.inert=false}
+  finally{pending=submit.disabled=false}
  }
  form.onsubmit=e=>{
   e.preventDefault()
@@ -349,7 +361,8 @@ async function preview(x){
     modal.classList.add('wide')
     alignViewer()
     requestAnimationFrame(alignViewer)
-    if(!/iPad|iPhone|iPod/.test(navigator.userAgent)&&!(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)))
+    // WebKit can put the document above its modal and block navigation.
+    if(/Chrome\/|Firefox\//.test(navigator.userAgent)&&!(/iPad|iPhone|iPod/.test(navigator.userAgent)))
      document.documentElement.requestFullscreen?.().catch(()=>{})
    }
    label()
@@ -380,7 +393,17 @@ async function preview(x){
     start=null
    }
   }else{media.controls=true;media.playsInline=true}
-  media.onerror=()=>media.replaceWith(node('p','This format cannot be previewed on this device. Download the original to view it.'))
+  media.onerror=async()=>{
+   const unavailable=()=>media.replaceWith(node('p','Preview unavailable. Download the original to view it.'))
+   if(!photo||!media.isConnected)return unavailable()
+   media.onerror=unavailable
+   try{
+    const thumbnail=await api('file?id='+x.id+'&preview=1')
+    if(!media.isConnected)return
+    URL.revokeObjectURL(view)
+    view=media.src=URL.createObjectURL(thumbnail)
+   }catch{unavailable()}
+  }
   view=media.src=URL.createObjectURL(file)
   msg.replaceWith(media)
   tools.prepend(button('Download original',()=>save(file,x.name)))
@@ -425,31 +448,53 @@ async function pick(x){
  }catch(e){alert(e.message)}
  finally{busy=false;arrange.disabled=false}
 }
-const queue=[]
+// Only retain URLs while the tile is near the viewport.
+const queue=new Set(),visible=new Set()
 let running=0
+function release(tile){
+ visible.delete(tile);queue.delete(tile)
+ tile.load?.abort();tile.load=null
+ const img=tile.querySelector('img')
+ if(img){URL.revokeObjectURL(img.src);img.remove()}
+}
+async function loadTile(tile){
+ const controller=tile.load=new AbortController()
+ const label=tile.querySelector('small')
+ label.textContent='Loading…'
+ try{
+  const blob=await api('file?id='+tile.item.id+'&preview=1',undefined,key,controller.signal)
+  if(controller.signal.aborted||!tile.isConnected)return
+  const img=node('img');img.alt=''
+  img.onerror=()=>{
+   URL.revokeObjectURL(img.src);img.remove()
+   if(tile.load===controller)label.textContent='Open '+tile.item.mime.slice(6).toUpperCase()+' photo'
+  }
+  img.onload=()=>{if(tile.load===controller)label.textContent=''}
+  img.src=URL.createObjectURL(blob);tile.append(img)
+ }catch{if(!controller.signal.aborted)label.textContent='Tap to open photo'}
+}
 function pump(){
- while(queue.length&&running<2){
-  const [tile,x]=queue.shift()
+ while(queue.size&&running<2){
+  const tile=queue.values().next().value
+  queue.delete(tile)
   if(!tile.isConnected)continue
   running++
-  original(x).then(blob=>{
-   if(!tile.isConnected)return
-   const img=node('img');img.alt='';img.onerror=()=>img.remove()
-   img.src=URL.createObjectURL(blob);urls.push(img.src);tile.append(img)
-  }).catch(()=>{}).finally(()=>{running--;pump()})
+  loadTile(tile).finally(()=>{running--;pump()})
  }
 }
 const observer=new IntersectionObserver(entries=>{
- for(const e of entries)if(e.isIntersecting){
-  observer.unobserve(e.target);queue.push([e.target,e.target.item]);pump()
+ for(const {target,isIntersecting} of entries){
+  if(!isIntersecting)release(target)
+  else if(!visible.has(target)&&target.isConnected){visible.add(target);queue.add(target)}
  }
-})
+ pump()
+},{rootMargin:'240px 0px'})
 function selection(){
  $('clear').hidden=!chosen.size;$('download').disabled=!page.items.length
  $('download').textContent=chosen.size?'↓ Download selected ('+chosen.size+')':'↓ Download all (.zip)'
 }
 function render(){
- observer.disconnect();queue.length=0;urls.forEach(s=>URL.revokeObjectURL(s));urls=[]
+ observer.disconnect();visible.forEach(release)
  const rows=page.items
  if(!page.owner||photos().length<2)moving=null
  if(moving && !rows.some(x=>x.id===moving))moving=''
@@ -502,7 +547,11 @@ async function refresh(){
  $('title').textContent=page.name;$('years').textContent=page.dates
  $('manage').hidden=!page.owner;$('share').hidden=!page.owner||!page.linked
  $('share').textContent=page.invited&&!currentGuest?'Replace family link':'Invite family'
- $('upload').disabled=!page.linked
+ $('upload').disabled=uploading||!page.linked||page.removing
+ if(page.removing){
+  $('share').hidden=true
+  note('Deletion paused. Family access and uploads are suspended. Open Manage memorial → Delete memorial to finish.')
+ }
  $('usage').textContent=page.linked?(page.used/1e6).toFixed(1)+' MB of 2 GB used · 75 MB per file':'Connect storage in Manage memorial to begin.'
  render()
 }
@@ -511,16 +560,18 @@ $('refresh').onclick=refresh
 $('upload').onclick=()=>$('files').click()
 $('files').onchange=async e=>{
  const files=Array.from(e.target.files),errors=[];e.target.value=''
- if(!files.length)return
+ if(!files.length||uploading||page.removing)return
+ uploading=true
  $('upload').disabled=true;filter=''
  try{
   for(const [i,f] of files.entries()){
+   if(document.body.inert)break
    note('Saving '+(i+1)+' of '+files.length+' · '+f.name)
    try{if(f.size>config.maxFile)throw Error('Over 75 MB');await api('upload?name='+encodeURIComponent(f.name),f)}
    catch(err){errors.push(f.name+' — '+err.message)}
   }
   note([files.length-errors.length+' saved to this memorial.',...errors].join('\n'));await refresh()
- }finally{$('upload').disabled=false}
+ }finally{uploading=false;$('upload').disabled=!page.linked||page.removing}
 }
 $('download').onclick=async()=>{
  const items=page.items.filter(x=>!chosen.size||chosen.has(x.id))

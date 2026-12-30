@@ -15,6 +15,8 @@ const ok=x=>Response.json(x)
 let folder,content
 const cloudNames=[]
 globalThis.fetch=async (url,opt)=>{
+ if(url.endsWith('?fields=thumbnailLink'))return ok({thumbnailLink:'https://lh3.googleusercontent.com/preview'})
+ if(url.endsWith('/preview')||url.endsWith('/get_thumbnail_v2'))return new Response('preview',{headers:{'Content-Type':'image/jpeg'}})
  if(opt.method==='PATCH' && url.endsWith('/file?fields=trashed'))return ok({trashed:JSON.parse(opt.body).trashed===true})
  if(url.endsWith('/delete_v2') && JSON.parse(opt.body).path==='file')return ok({})
  if(url.endsWith('/token'))return ok({access_token:'access',refresh_token:'private-refresh'})
@@ -125,7 +127,7 @@ for(const provider of ['google','dropbox']){
  }
  assert.equal((await (await call('page',guest)).json()).items.length,3)
  const gallery=async k=>(await (await call('page',k)).json())
- const [first,,photo]=(await gallery(owner)).items
+ const [photo,,first]=(await gallery(owner)).items
  assert.equal(photo.name,'Lawrence-Fliesen-0001.jpg')
  assert.equal(cloudNames.at(-3),photo.name)
  const move={from:photo.id,to:first.id},remove={item:photo.id}
@@ -157,7 +159,7 @@ for(const provider of ['google','dropbox']){
   assert.equal((await post('move',owner,{from:photo.id,to:otherPage})).status,409)
  }
  assert.equal((await post('move',owner,move)).status,200)
- assert.equal((await gallery(guest)).items[0].id,photo.id)
+ assert.equal((await gallery(guest)).items[2].id,photo.id)
  globalThis.fetch=async(url,opt)=>url.endsWith('/token')?backup(url,opt):new Response(null,{status:403})
  assert.equal((await post('delete',owner,remove)).status,502)
  assert.equal((await gallery(guest)).used,18)
@@ -174,6 +176,16 @@ for(const provider of ['google','dropbox']){
  const photos=await Promise.all(pair.map(async r=>{assert.equal(r.status,200);const {id}=await r.json();return rows.find(x=>x.id===id)}))
  assert.deepEqual(photos.map(x=>x.name).sort(),expected)
  for(const x of photos)assert.equal((await post('delete',owner,{item:x.id})).status,200)
+ // Selection order must survive refresh and append after manual sorting.
+ const prior=(await gallery(owner)).items.map(x=>x.id)
+ const batch=[]
+ for(const name of ['Z.heic','A.png','M.jpg']){
+  const r=await call('upload?name='+name,guest,'x',{'Content-Length':'1'})
+  batch.push((await r.json()).id)
+ }
+ for(const viewer of [guest,owner])assert.deepEqual((await gallery(viewer)).items.map(x=>x.id),[...prior,...batch])
+ assert.equal(await (await call('file?id='+batch[0]+'&preview=1',guest)).text(),'preview')
+ for(const item of batch)assert.equal((await post('delete',owner,{item})).status,200)
  const replacement=await (await post('invite',owner)).json()
  assert.equal((await call('page',guest)).status,403)
  assert(!db.prepare('SELECT credential FROM memorials WHERE provider=?').get(provider).credential.includes('private-refresh'))
@@ -185,7 +197,7 @@ for(const provider of ['google','dropbox']){
  assert.equal((await destroy(owner,'DELETE')).status,400)
  assert.equal((await gallery(owner)).items.length,2)
  const files=(await gallery(owner)).items.map(x=>x.id)
- const request={id,phrase,mode:'delete',files}
+ const request={id,phrase,mode:'delete',remaining:files.length,files}
  assert.equal((await post('remove-files',replacement.guest,request)).status,403)
  assert.equal((await post('remove-files',owner,{...request,files:['unknown']})).status,409)
  assert.equal((await post('remove-memorial',owner,request)).status,409)
@@ -194,7 +206,22 @@ for(const provider of ['google','dropbox']){
  assert.equal((await gallery(owner)).items.length,2)
  globalThis.fetch=backup
  if(provider==='google'){
-  assert.equal((await post('remove-files',owner,request)).status,200)
+  const part={...request,files:files.slice(0,1)}
+  assert.equal((await post('remove-files',owner,{...part,remaining:1})).status,409)
+  db.prepare('UPDATE memorials SET used=used+1 WHERE id=?').run(id)
+  assert.equal((await post('remove-files',owner,part)).status,409)
+  db.prepare('UPDATE memorials SET used=used-1 WHERE id=?').run(id)
+  assert.equal((await post('remove-files',owner,part)).status,200)
+  assert.equal((await gallery(owner)).removing,true)
+  assert.equal((await call('page',replacement.guest)).status,409)
+  assert.equal((await call('upload?name=x.jpg',owner,'x',{'Content-Length':'1'})).status,409)
+  assert.equal((await post('invite',owner)).status,409)
+  const resume={...request,files:files.slice(1),remaining:1}
+  globalThis.fetch=async()=>new Response('offline',{status:503})
+  assert.equal((await post('remove-files',owner,resume)).status,502)
+  globalThis.fetch=backup
+  assert.equal((await gallery(owner)).items.length,1)
+  assert.equal((await post('remove-files',owner,resume)).status,200)
   assert.equal((await gallery(owner)).items.length,0)
   db.prepare('UPDATE memorials SET used=1 WHERE id=?').run(id)
   assert.equal((await post('remove-memorial',owner,request)).status,409)
