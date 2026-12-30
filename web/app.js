@@ -18,8 +18,9 @@ window.addEventListener('hashchange',()=>{
  location.reload()
 })
 const intro=$('intro')
-if(intro&&!key&&!result&&!sessionStorage.lrIntro){
- sessionStorage.lrIntro='seen'
+function showIntro(marker){
+ if(!intro||sessionStorage.getItem(marker))return
+ sessionStorage.setItem(marker,'seen')
  intro.querySelector('.introFoot').textContent='ARTEZIQ • Life Recalled • v'+VERSION
  intro.hidden=false
  const dismiss=()=>{
@@ -31,6 +32,7 @@ if(intro&&!key&&!result&&!sessionStorage.lrIntro){
  intro.onclick=dismiss
  setTimeout(dismiss,2850)
 }
+if(!key&&!result)showIntro('lrIntro')
 async function api(path,body,access=key,signal){
  const headers=access?{Authorization:'Bearer '+access}:{}
  const res=await fetch('/api/'+path,{signal,method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
@@ -539,8 +541,13 @@ function render(){
  }
  $('empty').hidden=!!grid.children.length
 }
-async function refresh(){
+async function refresh(firstVisit=false){
  page=await api('page')
+ if(firstVisit===true&&!page.owner){
+  // Remember each invitation in this tab without retaining another copy of the link.
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
+  showIntro('lrIntro.family.'+btoa(String.fromCharCode(...new Uint8Array(hash))))
+ }
  if(page.owner&&page.id)remember('sessionStorage',page.id,{id:page.id,name:page.name,dates:page.dates,total:page.items.length,key})
  sessionStorage.lr=key
  $('welcome').hidden=true;$('page').hidden=$('nav').hidden=false
@@ -600,7 +607,7 @@ async function start(){
  }
  if(key){
   try{
-   await refresh()
+   await refresh(true)
    if(result==='created'&&page.owner){
     sessionStorage.removeItem('draft')
     show('Your memorial is ready',node('p',page.name+' is connected to '+provider(page.provider)+'. Save this private organizer link somewhere safe. Use it to manage this memorial on any device.'),...link(key),node('p','Keep this link private. Use Invite family for relatives.'),button('Open collection',()=>$('modal').close()))
