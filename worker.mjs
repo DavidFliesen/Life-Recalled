@@ -357,6 +357,16 @@ async function route(r,e,ctx){
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
 
+ if(post && path==='/api/delete-photos'){
+  requireThat(owner)
+  const {ids}=await input()
+  requireThat(Array.isArray(ids)&&ids.length>0&&ids.length<=6&&ids.every(x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x)),'Invalid selection.',400)
+  const rows=await sql("SELECT id,remote FROM items WHERE page=? AND mime LIKE 'image/%' AND id IN ("+ids.map(()=>'?').join(',')+")",id,...ids).all()
+  requireThat(rows.results.length===ids.length,'Gallery changed. Refresh to continue.',409)
+  const headers=await deletionHeaders()
+  for(const file of rows.results)await removeFile(file,headers)
+  return json(true)
+ }
  if(post && path==='/api/delete'){
   requireThat(owner)
   const {item}=await input()

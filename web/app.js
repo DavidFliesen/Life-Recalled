@@ -344,7 +344,7 @@ async function removePhoto(x,b){
   page.items=page.items.filter(f=>f.id!==x.id);render()
   note('Photo deleted.');await refresh()
  }catch(e){alert(e.message)}
- finally{busy=false;b.disabled=false}
+ finally{busy=false;b.disabled=false;selection()}
 }
 async function preview(x){
  const photo=x.mime.startsWith('image/'),list=photos(),i=list.indexOf(x)
@@ -449,7 +449,7 @@ async function pick(x){
   await api('move',{from:moving,to:x.id})
   moving='';await refresh();hint.textContent='Order saved for everyone. Tap another photo or choose Done.'
  }catch(e){alert(e.message)}
- finally{busy=false;arrange.disabled=false}
+ finally{busy=false;arrange.disabled=false;selection()}
 }
 // Cache compressed bytes only in this document. Release offscreen image URLs
 // so the browser can discard decoded pixels independently of this cache.
@@ -531,7 +531,57 @@ const observer=new IntersectionObserver(entries=>{
  }
  pump()
 },{rootMargin:'650px 0px'})
+const selectPhotos=button('Select all photos',()=>{
+ for(const x of photos())chosen.add(x.id)
+ for(const card of grid.children)if(card.querySelector('button').item)card.querySelector('input').checked=true
+ selection()
+})
+const deletePhotos=button('',async()=>{
+ if(!page.owner||busy||uploading||page.removing||moving!==null)return
+ const ids=photos().filter(x=>chosen.has(x.id)).map(x=>x.id)
+ if(!ids.length)return
+ const detail=page.provider==='google'?'The selected files will move to Trash in Your Google Drive.':'The selected files will be deleted from Dropbox.'
+ if(!confirm('Delete '+ids.length+(ids.length===1?' selected photo and its comments':' selected photos and their comments')+' from '+page.name+' for everyone? '+detail+' The memorial will stay open.'))return
+ const progress=node('p')
+ progress.setAttribute('role','status')
+ const prevent=e=>e.preventDefault()
+ busy=true
+ $('close').disabled=true
+ modal.addEventListener('cancel',prevent)
+ show('Deleting photos',progress)
+ let done=0,error=''
+ try{
+  while(done<ids.length){
+   const batch=ids.slice(done,done+6)
+   progress.textContent='Deleted '+done+' of '+ids.length+' photos. Please keep this page open.'
+   await api('delete-photos',{ids:batch})
+   done+=batch.length
+   for(const id of batch)chosen.delete(id)
+   page.items=page.items.filter(x=>!batch.includes(x.id))
+  }
+ }catch(e){error='Deletion stopped. '+e.message+' Some photos may already be deleted.'}
+ try{await refresh()}catch(e){render();error+=' Refresh the gallery to check the remaining photos. '+e.message}
+ finally{
+  busy=false
+  modal.removeEventListener('cancel',prevent)
+  $('close').disabled=false
+  modal.close()
+  selection()
+ }
+ if(error)alert(error)
+ else note(done+' photos deleted. The memorial is still open.')
+})
+deletePhotos.style.color='#952733'
+$('clear').before(selectPhotos)
+$('clear').after(deletePhotos)
 function selection(){
+ const count=photos().filter(x=>chosen.has(x.id)).length
+ selectPhotos.hidden=moving!==null||!photos().length||!!filter&&filter!=='image'
+ selectPhotos.disabled=count===photos().length
+ deletePhotos.hidden=!page.owner||!count||moving!==null||page.removing||!page.linked
+ deletePhotos.disabled=busy||uploading
+ deletePhotos.textContent=(count===photos().length?'Delete all photos':'Delete selected photos')+' ('+count+')'
+
  $('clear').hidden=!chosen.size;$('download').disabled=!page.items.length
  $('download').textContent=chosen.size?'↓ Download selected ('+chosen.size+')':'↓ Download all (.zip)'
 }
@@ -556,7 +606,7 @@ function render(){
  for(const [k,s] of [['','All'],['image','Photos'],['video','Videos'],['audio','Audio']]){
   const total=rows.filter(x=>x.mime.startsWith(k)).length
   if(k&&!total&&filter!==k)continue
-  const b=button(s+' '+total,()=>{filter=k;render()})
+  const b=button(s+' '+total,()=>{if(filter!==k)chosen.clear();filter=k;render()})
   if(filter===k)b.className='active'
   $('filters').append(b)
  }
@@ -618,7 +668,7 @@ $('files').onchange=async e=>{
    catch(err){errors.push(f.name+' — '+err.message)}
   }
   note([files.length-errors.length+' saved to this memorial.',...errors].join('\n'));await refresh()
- }finally{uploading=false;$('upload').disabled=!page.linked||page.removing}
+ }finally{uploading=false;selection();$('upload').disabled=!page.linked||page.removing}
 }
 $('download').onclick=async()=>{
  const items=page.items.filter(x=>!chosen.size||chosen.has(x.id))
