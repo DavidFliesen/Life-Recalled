@@ -129,6 +129,26 @@ for(const provider of ['google','dropbox']){
  assert.equal(photo.name,'Lawrence-Fliesen-0001.jpg')
  assert.equal(cloudNames.at(-3),photo.name)
  const move={from:photo.id,to:first.id},remove={item:photo.id}
+ const thread='comments?item='+photo.id,mod='moderate?item='+photo.id
+ const entry={author:' Jane Smith ',message:' A family trip '}
+ for(const author of ['','   ',null,'\u200b'])assert.equal((await post(thread,guest,{...entry,author})).status,400)
+ assert.equal((await post(thread,guest,{...entry,message:' '})).status,400)
+ assert.equal((await post('comments?item='+first.id,guest,entry)).status,404)
+ assert.equal((await post('moderate',guest,{enabled:false})).status,403)
+ assert.equal((await post(mod,guest,{enabled:false})).status,403)
+ const posted=await (await post(thread,guest,entry)).json()
+ assert.equal(posted.entries[0].author,'Jane Smith')
+ const removal={remove:posted.entries[0].id}
+ assert.equal((await post(mod,guest,removal)).status,403)
+ for(const endpoint of [mod,'moderate']){
+  assert.equal((await post(endpoint,owner,{enabled:false})).status,200)
+  assert.equal((await post(thread,guest,entry)).status,409)
+  assert.equal((await (await call(thread,guest)).json()).entries.length,1)
+  assert.equal((await post(endpoint,owner,{enabled:true})).status,200)
+ }
+ assert.equal((await post(thread,owner,entry)).status,200)
+ assert.equal((await (await post(mod,owner,removal)).json()).entries.length,1)
+ assert.equal((await gallery(guest)).items.find(x=>x.id===photo.id).commentCount,1)
  assert.equal((await post('delete',guest,remove)).status,403)
  assert.equal((await post('move',guest,move)).status,403)
  assert.equal((await post('delete',owner,{item:first.id})).status,404)
@@ -143,6 +163,7 @@ for(const provider of ['google','dropbox']){
  assert.equal((await gallery(guest)).used,18)
  globalThis.fetch=backup
  assert.equal((await post('delete',owner,remove)).status,200)
+ assert.equal(db.prepare('SELECT count(*) n FROM comments WHERE item=?').get(photo.id).n,0)
  assert.equal((await post('delete',owner,remove)).status,404)
  assert.equal((await gallery(guest)).used,12)
  assert.equal((await call('file?id='+photo.id,guest)).status,404)

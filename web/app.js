@@ -33,7 +33,8 @@ async function api(path,body,access=key){
  return res.json()
 }
 function show(title,...els){
- $('heading').textContent=title;$('body').replaceChildren(...els);$('modal').showModal()
+ $('heading').textContent=title;$('body').replaceChildren(...els);if(!$('modal').open)$('modal').showModal()
+ $('modal').scrollTop=0
 }
 $('close').onclick=()=>$('modal').close()
 window.onunhandledrejection=e=>{alert(e.reason.message||'Please try again.')}
@@ -222,7 +223,82 @@ function save(blob,name){
 }
 const modal=$('modal'),grid=$('grid')
 let current=null,moving=null,busy=false
+function updateSwitch(){
+ commentSwitch.hidden=!page.owner
+ commentSwitch.textContent=page.paused?'Turn comments on':'Turn comments off'
+}
+const commentSwitch=button('',async()=>{
+ commentSwitch.disabled=true
+ try{
+  const enabled=!!page.paused
+  await api('moderate',{enabled})
+  page.paused=!enabled;updateSwitch()
+  note(enabled?'Comments enabled.':'New comments are off. Existing comments remain visible.')
+ }catch(e){alert(e.message)}
+ finally{commentSwitch.disabled=false}
+})
+function countText(n){return n===1?'1 comment':(n||0)+' comments'}
+function discussion(x){
+ const panel=node('div'),head=node('div'),list=node('div'),status=node('p','Loading comments…')
+ panel.className='discussion';head.className='threadHead'
+ status.setAttribute('role','status')
+ const form=node('form'),author=node('input'),message=node('textarea'),submit=node('button','Post comment')
+ author.required=message.required=true
+ author.maxLength=80;message.maxLength=500;message.rows=3
+ author.autocomplete='name'
+ const nameLabel=node('label','Your name (required)'),textLabel=node('label','Share a memory (required)')
+ nameLabel.append(author);textLabel.append(message)
+ form.append(nameLabel,textLabel,node('div','Everyone with the family link can see your name and comment.'),submit)
+ form.hidden=true
+ panel.append(head,status,form,list)
+ async function load(action,body){
+  if(panel.inert)return
+  panel.inert=true
+  try{
+   const data=await api(action+'?item='+x.id,body)
+   x.commentCount=data.entries.length
+   if(x.counter)x.counter.textContent=countText(x.commentCount)
+   if(!panel.isConnected)return
+   page.paused=data.paused;updateSwitch()
+   head.replaceChildren(node('h3','Comments ('+x.commentCount+')'))
+   if(page.owner)head.append(button(data.locked?'Allow comments on photo':'Turn off for photo',()=>load('moderate',{enabled:data.locked})))
+   form.hidden=data.paused||data.locked||x.commentCount>=500
+   status.textContent=data.paused?'Comments are off for this memorial.':form.hidden?'Comments are closed for this photo.':''
+   if(action==='comments'&&body)message.value=''
+   list.replaceChildren()
+   for(const entry of data.entries){
+    const row=node('article')
+    row.append(node('strong',entry.author),node('time',new Date(entry.created*1000).toLocaleDateString()),node('p',entry.message))
+    if(page.owner)row.append(button('Remove',()=>{
+     if(confirm('Remove this comment for everyone?'))load('moderate',{remove:entry.id})
+    }))
+    list.append(row)
+   }
+  }catch(e){status.textContent=e.message}
+  finally{panel.inert=false}
+ }
+ form.onsubmit=e=>{
+  e.preventDefault()
+  if(!author.value.trim()||!message.value.trim()){status.textContent='Enter your name and a comment.';return}
+  load('comments',{author:author.value,message:message.value})
+ }
+ load('comments')
+ return panel
+}
+
+function alignViewer(){
+ modal.scrollTop=0
+ $('body').scrollTop=0
+}
+document.addEventListener('fullscreenchange',()=>{
+ if(!document.fullscreenElement&&modal.classList.contains('wide')){
+  leaveFull()
+  const toggle=modal.querySelector('.expand')
+  if(toggle)toggle.textContent='Full screen'
+ }
+})
 function leaveFull(){
+ alignViewer()
  modal.classList.remove('wide')
  if(document.fullscreenElement===document.documentElement)document.exitFullscreen?.().catch(()=>{})
 }
@@ -238,6 +314,7 @@ function stepPhoto(delta){
  if(list[i+delta])preview(list[i+delta])
 }
 modal.addEventListener('keydown',e=>{
+ if(e.target.matches('input,textarea'))return
  if(e.key==='ArrowLeft')stepPhoto(-1)
  if(e.key==='ArrowRight')stepPhoto(1)
 })
@@ -263,16 +340,21 @@ async function preview(x){
  tools.className='photoTools'
  show(photo?'Photo '+(i+1)+' of '+list.length:x.name,msg,tools)
  if(photo){
+  $('body').append(discussion(x))
   const back=button('‹ Previous',()=>stepPhoto(-1)),next=button('Next ›',()=>stepPhoto(1))
   back.disabled=i===0;next.disabled=i===list.length-1
   const toggle=button('',()=>{
    if(modal.classList.contains('wide'))leaveFull()
    else{
     modal.classList.add('wide')
-    document.documentElement.requestFullscreen?.().catch(()=>{})
+    alignViewer()
+    requestAnimationFrame(alignViewer)
+    if(!/iPad|iPhone|iPod/.test(navigator.userAgent)&&!(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)))
+     document.documentElement.requestFullscreen?.().catch(()=>{})
    }
    label()
   })
+  toggle.className='expand'
   function label(){toggle.textContent=modal.classList.contains('wide')?'Exit full screen':'Full screen'}
   label()
   if(list.length>1)tools.append(back,next)
@@ -308,16 +390,24 @@ const options=node('div'),size=node('select'),caption=node('label','Previews '),
 options.className='galleryOptions'
 size.setAttribute('aria-label','Preview size')
 for(const name of ['Small','Medium','Large'])size.append(new Option(name,name))
-size.value='Medium'
-try{size.value=localStorage.lrSize||'Medium'}catch{}
-size.onchange=()=>{grid.dataset.size=size.value;try{localStorage.lrSize=size.value}catch{}}
-size.onchange()
+const largeScreen=matchMedia('(min-width: 701px)')
+function applySize(){
+ size.value=largeScreen.matches?'Large':'Medium'
+ try{
+  const saved=localStorage.lrPreviewSize
+  if(['Small','Medium','Large'].includes(saved))size.value=saved
+ }catch{}
+ grid.dataset.size=size.value
+}
+size.onchange=()=>{grid.dataset.size=size.value;try{localStorage.lrPreviewSize=size.value}catch{}}
+largeScreen.addEventListener('change',applySize)
+applySize()
 const arrange=button('Reorder photos',()=>{
  moving=moving===null?'':null
  if(moving!==null)filter='image'
  render()
 })
-caption.append(size);options.append(caption,arrange)
+caption.append(size);options.append(caption,arrange,commentSwitch)
 hint.setAttribute('role','status')
 grid.before(options,hint)
 async function pick(x){
@@ -364,6 +454,7 @@ function render(){
  if(!page.owner||photos().length<2)moving=null
  if(moving && !rows.some(x=>x.id===moving))moving=''
  const sorting=moving!==null
+ updateSwitch()
  arrange.hidden=!page.owner||photos().length<2
  arrange.textContent=sorting?'Done':'Reorder photos'
  arrange.className=sorting?'primary':''
@@ -376,7 +467,9 @@ function render(){
  selection()
  $('filters').replaceChildren()
  for(const [k,s] of [['','All'],['image','Photos'],['video','Videos'],['audio','Audio']]){
-  const b=button(s+' '+rows.filter(x=>x.mime.startsWith(k)).length,()=>{filter=k;render()})
+  const total=rows.filter(x=>x.mime.startsWith(k)).length
+  if(k&&!total&&filter!==k)continue
+  const b=button(s+' '+total,()=>{filter=k;render()})
   if(filter===k)b.className='active'
   $('filters').append(b)
  }
@@ -391,7 +484,13 @@ function render(){
    b.append(node('small','Photo'));b.item=x
    observer.observe(b)
   }else b.append(node('span',x.mime.startsWith('audio')?'♫':'▶'))
-  card.append(box,b,node('figcaption',x.name));grid.append(card)
+  const footer=node('figcaption'),filename=node('div',x.name)
+  filename.title=x.name;footer.append(filename)
+  if(b.item){
+   x.counter=node('div',countText(x.commentCount))
+   footer.append(x.counter)
+  }
+  card.append(box,b,footer);grid.append(card)
  }
  $('empty').hidden=!!grid.children.length
 }

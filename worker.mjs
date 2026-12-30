@@ -275,14 +275,54 @@ async function route(r,e,ctx){
   await sql('UPDATE memorials SET guest=? WHERE id=?',await digest(guest),id).run()
   return json({guest})
  }
+ if(['/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
+  await e.DB.batch([
+   sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS muted_pages (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
+   sql('CREATE TABLE IF NOT EXISTS muted_photos (item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE)')
+  ])
+  await sql('CREATE INDEX IF NOT EXISTS comments_item ON comments(item,created)').run()
+  initialized.add(e.DB)
+ }
+ if(path==='/api/comments'||path==='/api/moderate'){
+  const admin=path==='/api/moderate'
+  if(admin)requireThat(post&&owner)
+  const data=post?await input():{}
+  const item=u.searchParams.get('item')
+  if(admin&&!u.searchParams.has('item')){
+   requireThat(typeof data?.enabled==='boolean','Choose a setting.',400)
+   await sql(data.enabled?'DELETE FROM muted_pages WHERE page=?':'INSERT OR IGNORE INTO muted_pages VALUES (?)',id).run()
+   return json(true)
+  }
+  requireThat(item&&await sql("SELECT id FROM items WHERE id=? AND page=? AND mime LIKE 'image/%'",item,id).first(),'Photo unavailable.',404)
+  if(admin){
+   if(typeof data?.remove==='string'){
+    await sql('DELETE FROM comments WHERE item=? AND id=?',item,data.remove).run()
+   }else{
+    requireThat(typeof data?.enabled==='boolean','Choose a setting.',400)
+    await sql(data.enabled?'DELETE FROM muted_photos WHERE item=?':'INSERT OR IGNORE INTO muted_photos VALUES (?)',item).run()
+   }
+  }else if(post){
+   const clean=v=>typeof v==='string'?v.replace(/[\p{Cc}\p{Cf}]/gu,' ').trim():''
+   const author=clean(data?.author),message=clean(data?.message)
+   requireThat(/\p{L}/u.test(author)&&author.length<=80,'Enter your name (up to 80 characters).',400)
+   requireThat(message&&message.length<=500,'Enter a comment (up to 500 characters).',400)
+   const limit=await e.START_LIMIT.limit({key:await digest('comment:'+id+':'+(r.headers.get('CF-Connecting-IP')||'unknown'))})
+   requireThat(limit.success,'Please wait a minute before posting again.',429)
+   const added=await sql(`INSERT INTO comments SELECT ?,id,?,?,? FROM items WHERE id=? AND page=?
+    AND NOT EXISTS (SELECT 1 FROM muted_pages WHERE page=items.page)
+    AND NOT EXISTS (SELECT 1 FROM muted_photos WHERE item=items.id)
+    AND (SELECT count(*) FROM comments WHERE item=items.id)<500 RETURNING id`,rand(),author,message,now(),item,id).first()
+   requireThat(added,'Comments are closed for this photo.',409)
+  }
+  const {results}=await sql('SELECT id,author,message,created FROM comments WHERE item=? ORDER BY created DESC,rowid DESC',item).all()
+  return json({entries:results,paused:!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first(),locked:!!await sql('SELECT 1 FROM muted_photos WHERE item=?',item).first()})
+ }
  if((!post && path==='/api/page') || (post && path==='/api/move')){
   if(post)requireThat(owner)
-  if(!initialized.has(e.DB)){
-   await sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)').run()
-   initialized.add(e.DB)
-  }
   const saved=await sql('SELECT sequence FROM gallery_order WHERE page=?',id).first()
-  const {results:items}=await sql('SELECT id,name,mime,bytes FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
+  const {results:items}=await sql('SELECT id,name,mime,bytes,(SELECT count(*) FROM comments WHERE item=items.id) AS commentCount FROM items WHERE page=? ORDER BY created DESC,rowid DESC',id).all()
   if(saved){
    const rank=new Map(JSON.parse(saved.sequence).map((f,i)=>[f,i]))
    items.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))
@@ -299,7 +339,8 @@ async function route(r,e,ctx){
    requireThat(changed,'Order changed. Refresh and try again.',409)
    return json(true)
   }
-  return json({owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
+  const paused=!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first()
+  return json({paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
 
