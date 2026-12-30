@@ -33,8 +33,9 @@ function showIntro(marker){
  setTimeout(dismiss,2850)
 }
 if(!key&&!result)showIntro('lrIntro')
-async function api(path,body,access=key,signal){
+async function api(path,body,access=key,signal,by){
  const headers=access?{Authorization:'Bearer '+access}:{}
+ if(by)headers['X-Contributor']=encodeURIComponent(by)
  const res=await fetch('/api/'+path,{signal,method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
  if(!res.ok)throw Error((await res.text()).slice(0,200))
  if(path==='previews')return res.formData()
@@ -258,6 +259,7 @@ function discussion(x){
  status.setAttribute('role','status')
  let pending=false
  const form=node('form'),author=node('input'),message=node('textarea'),submit=node('button','Post comment')
+ author.value=credit.value
  author.required=message.required=true
  author.maxLength=80;message.maxLength=500;message.rows=3
  author.autocomplete='name';author.name='author';message.name='message';submit.type='submit'
@@ -271,6 +273,7 @@ function discussion(x){
   pending=submit.disabled=true
   try{
    const data=await api(action+'?item='+x.id,body)
+   if(page.owner&&body)updateActivity()
    x.commentCount=data.entries.length
    if(x.counter)x.counter.textContent=countText(x.commentCount)
    if(!panel.isConnected)return
@@ -631,8 +634,76 @@ function render(){
  }
  $('empty').hidden=!!grid.children.length
 }
+const credit=node('input'),signature=node('label','Your name (optional for uploads)')
+credit.maxLength=80;credit.autocomplete='name';credit.id='credit'
+signature.append(credit)
+const sign=button('Let the organizer know I visited',async()=>{
+ if(!/\p{L}/u.test(credit.value)){credit.focus();receipt.textContent='Enter your name to sign the guestbook.';return}
+ sign.disabled=true
+ try{
+  await api('visit',{author:credit.value})
+  receipt.textContent='Thank you. The organizer can see your visit.'
+ }catch(e){receipt.textContent=e.message;sign.disabled=false}
+})
+const receipt=node('div'),book=node('div'),activity=node('section')
+receipt.setAttribute('role','status')
+book.className='guestbook'
+book.append(signature,node('div','Only the organizer sees the name you give for uploads or when you sign the guestbook. You can browse without signing.'),sign,receipt)
+$('usage').after(book)
+activity.id='activity';activity.hidden=true
+$('page').querySelector('.privacy').before(activity)
+let revision=0
+async function updateActivity(){
+ const ticket=++revision
+ sign.hidden=!!page.owner
+ activity.hidden=!page.owner||page.removing
+ if(activity.hidden)return
+ const head=node('div'),list=node('div'),summary=node('p'),mark=button('Mark as seen',()=>{})
+ head.className='bar'
+ head.append(node('h2','Memorial activity'),button('Refresh activity',updateActivity))
+ summary.setAttribute('role','status')
+ summary.textContent='Checking activity…'
+ activity.replaceChildren(head,summary,list,node('small','Only you see this summary. Names are self-reported. Matching names are grouped together. Visits appear only when someone signs the guestbook.'))
+ try{
+  const {stamp,results}=await api('activity')
+  if(ticket!==revision)return
+  const people=new Map(),storageKey='lrSeen.'+page.id
+  for(const {author,kind,n,latest} of results){
+   const name=author?.trim().replace(/\s+/g,' '),id=name?.toLowerCase()??null
+   if(!people.has(id))people.set(id,{name:name||'Unnamed uploads',comment:0,upload:0,visit:0,latest})
+   const row=people.get(id)
+   if(kind==='visit')row.visit=Math.max(row.visit,latest)
+   else row[kind]+=n
+  }
+  const date=t=>new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+  function draw(seen){
+   list.replaceChildren()
+   let fresh=0,total=0
+   for(const person of people.values()){
+    const {name,comment,upload,visit,latest}=person
+    const row=node('article'),posts=comment+upload
+    total+=posts
+    row.append(node('strong',name),node('span',posts+' post'+(posts===1?'':'s')+' · '+countText(comment)+' · '+upload+' upload'+(upload===1?'':'s')))
+    if(latest>seen&&seen){fresh++;row.prepend(node('b','New'))}
+    row.append(node('div','Last activity · '+date(latest)+(visit&&visit!==latest?' · Signed guestbook '+date(visit):visit?' · Signed guestbook':'')))
+    list.append(row)
+   }
+   summary.textContent=total+(total===1?' post':' posts')+(seen?' · '+fresh+(fresh===1?' entry':' entries')+' with new activity since '+date(seen):' · Most recent first')
+   mark.hidden=!people.size||seen>=stamp
+  }
+  mark.onclick=()=>{
+   try{localStorage.setItem(storageKey,String(stamp))}catch{alert('This browser cannot save your place.')}
+   draw(stamp)
+  }
+  head.append(mark)
+  let seen=0
+  try{seen=Number(localStorage.getItem(storageKey))}catch{}
+  draw(seen)
+ }catch(e){if(ticket===revision)summary.textContent='Activity unavailable. '+e.message}
+}
 async function refresh(firstVisit=false){
  page=await api('page')
+ updateActivity()
  if(firstVisit===true&&!page.owner){
   // Remember each invitation in this tab without retaining another copy of the link.
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
@@ -658,13 +729,15 @@ $('upload').onclick=()=>$('files').click()
 $('files').onchange=async e=>{
  const files=Array.from(e.target.files),errors=[];e.target.value=''
  if(!files.length||uploading||page.removing)return
+ const by=credit.value.trim()
+ if(by&&!/\p{L}/u.test(by)){alert('Enter a name or leave it blank.');return}
  uploading=true
  $('upload').disabled=true;filter=''
  try{
   for(const [i,f] of files.entries()){
    if(document.body.inert)break
    note('Saving '+(i+1)+' of '+files.length+' · '+f.name)
-   try{if(f.size>config.maxFile)throw Error('Over 75 MB');await api('upload?name='+encodeURIComponent(f.name),f)}
+   try{if(f.size>config.maxFile)throw Error('Over 75 MB');await api('upload?name='+encodeURIComponent(f.name),f,key,undefined,by)}
    catch(err){errors.push(f.name+' — '+err.message)}
   }
   note([files.length-errors.length+' saved to this memorial.',...errors].join('\n'));await refresh()

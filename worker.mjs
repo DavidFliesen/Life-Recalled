@@ -288,15 +288,40 @@ async function route(r,e,ctx){
   requireThat(changed,'The invitation changed. Refresh before replacing it.',409)
   return json({guest})
  }
- if(['/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
+ if(['/api/activity','/api/visit','/api/upload','/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
   await e.DB.batch([
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_pages (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
+   sql('CREATE TABLE IF NOT EXISTS visitors (page TEXT REFERENCES memorials(id) ON DELETE CASCADE, person TEXT, author TEXT, seen INTEGER, PRIMARY KEY(page,person))'),
+   sql('CREATE TABLE IF NOT EXISTS contributors (item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_photos (item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE)')
   ])
   await sql('CREATE INDEX IF NOT EXISTS comments_item ON comments(item,created)').run()
   initialized.add(e.DB)
+ }
+ function activityName(value){
+  const name=typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim():''
+  requireThat(/\p{L}/u.test(name)&&name.length<=80,'Enter a name of up to 80 characters.',400)
+  return name
+ }
+ if(post&&path==='/api/visit'){
+  requireThat(!owner)
+  const author=activityName((await input())?.author)
+  const limit=await e.START_LIMIT.limit({key:await digest('visit:'+id+':'+(r.headers.get('CF-Connecting-IP')||'unknown'))})
+  requireThat(limit.success,'Please wait before signing again.',429)
+  await sql('INSERT OR REPLACE INTO visitors VALUES (?,?,?,?)',id,author.toLowerCase(),author,now()).run()
+  return json(true)
+ }
+ if(!post&&path==='/api/activity'){
+  requireThat(owner)
+  const stamp=now()
+  const {results}=await sql(`SELECT author,kind,count(*) AS n,max(t) AS latest FROM (
+   SELECT c.author, 'comment' AS kind,c.created AS t FROM comments c JOIN items i ON i.id=c.item WHERE i.page=?
+   UNION ALL SELECT a.author,'upload',i.created FROM items i LEFT JOIN contributors a ON i.id=a.item WHERE i.page=?
+   UNION ALL SELECT author,'visit',seen FROM visitors WHERE page=?
+  ) GROUP BY author,kind ORDER BY latest DESC`,id,id,id).all()
+  return json({stamp,results})
  }
  if(path==='/api/comments'||path==='/api/moderate'){
   const admin=path==='/api/moderate'
@@ -376,6 +401,8 @@ async function route(r,e,ctx){
   return json(true)
  }
  if(post && path==='/api/upload'){
+  const credit=r.headers.get('X-Contributor')
+  const author=credit?activityName(decodeURIComponent(credit)):null
   let name=(u.searchParams.get('name')||'').replace(/[^\p{L}\p{N} ()._-]/gu,'_').trim()
   const ext=name.split('.').pop().toLowerCase(),mime=Object.hasOwn(types,ext)&&types[ext]
   const n=Number(r.headers.get('Content-Length'))
@@ -396,8 +423,9 @@ async function route(r,e,ctx){
    try{remoteId=await store(page,t,image?name:f+'.'+ext,mime,stream.readable,n)}catch(err){await stream.readable.cancel().catch(()=>{});throw err}
    await pipe
    requireThat(remoteId,'No storage confirmation',502)
-   const added=await sql('INSERT INTO items SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING id',f,id,name,mime,n,remoteId,now(),id).first()
-   requireThat(added,'This memorial is no longer available.',410)
+   const insert=sql('INSERT INTO items SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?)',f,id,name,mime,n,remoteId,now(),id)
+   if(author)await e.DB.batch([insert,sql('INSERT INTO contributors VALUES (?,?)',f,author)])
+   else requireThat(await sql('INSERT INTO items SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING id',f,id,name,mime,n,remoteId,now(),id).first(),'This memorial is no longer available.',410)
    return json({id:f})
   }catch(err){
    await sql('UPDATE memorials SET used=used-? WHERE id=?',n,id).run()

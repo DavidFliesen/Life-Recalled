@@ -118,7 +118,7 @@ for(const provider of ['google','dropbox']){
  assert.equal((await call('upload?name=t.html',guest,'x',{'Content-Length':'1'})).status,415)
  assert.equal((await call('upload?name=t.jpg',guest,'x',{'Content-Length':'80000000'})).status,413)
  for(const ext of ['jpg','mp4','wav']){
-  const r=await call('upload?name=test.'+ext,guest,'memory',{'Content-Length':'6'})
+  const r=await call('upload?name=test.'+ext,guest,'memory',{'Content-Length':'6','X-Contributor':'Jane%20Smith'})
   assert.equal(r.status,200)
   const {id}=await r.json()
   assert.equal(await (await call('file?id='+id,owner)).text(),'memory')
@@ -139,6 +139,11 @@ for(const provider of ['google','dropbox']){
  assert.equal((await post('moderate',guest,{enabled:false})).status,403)
  assert.equal((await post(mod,guest,{enabled:false})).status,403)
  const posted=await (await post(thread,guest,entry)).json()
+ assert.equal((await call('activity',guest)).status,403)
+ assert.equal((await post('visit',guest,{author:' '})).status,400)
+ for(let n=0;n<2;n++)assert.equal((await post('visit',guest,entry)).status,200)
+ const stats=(await (await call('activity',owner)).json()).results
+ for(const kind of ['comment','visit','upload'])assert.equal(stats.find(x=>x.kind===kind&&x.author==='Jane Smith')?.n,kind==='upload'?3:1)
  assert.equal(posted.entries[0].author,'Jane Smith')
  const removal={remove:posted.entries[0].id}
  assert.equal((await post(mod,guest,removal)).status,403)

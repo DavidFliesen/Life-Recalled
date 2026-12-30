@@ -130,3 +130,11 @@ html:has(#modal[open]),body:has(#modal[open]){overflow:hidden}
 #modal.wide #body{display:grid;padding:0;min-height:0;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;min-width:0;gap:8px}
 #modal.wide img{display:block;max-height:none;width:100%;height:100%;min-width:0;max-width:100%;margin:0;object-fit:contain}
 #modal.wide .discussion{display:none}
+.guestbook{max-width:32rem;margin:1rem auto 0;font-size:.94rem;line-height:1.45}
+.guestbook input{display:block;width:100%;margin:.4rem 0}
+.guestbook button{margin-top:.65rem}
+#activity{text-align:left;margin:2rem auto 1rem;background:white;border:1px solid #cfdfdc;padding:clamp(16px,3vw,36px);border-radius:18px;max-width:58rem}
+#activity article{border-top:1px solid #dce7e6;padding:1rem 0;overflow-wrap:anywhere}
+#activity article span{display:block;margin:.3rem 0}
+#activity article div,#activity small{font:normal .92rem/1.5 system-ui;color:#46616b;letter-spacing:normal;text-transform:none}
+#activity b{float:right;background:#28576e;color:white;padding:.2rem .6rem;border-radius:1rem;font-size:.85rem}
