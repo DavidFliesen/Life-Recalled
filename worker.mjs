@@ -394,27 +394,49 @@ async function route(r,e,ctx){
    throw err
   }
  }
- if(!post && path==='/api/file'){
-  const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,u.searchParams.get('id')||'').first()
-  requireThat(file,'File unavailable',404)
-  const headers=auth(await access())
-  // Fetch a limited preview through the authorized provider. Never expose its URL.
-  if(u.searchParams.has('preview')&&file.mime.startsWith('image/')){
+ async function thumbnail(file,headers){
    try{
     let thumb
     if(p==='google'){
      const meta=await remote(drive+'/'+encodeURIComponent(file.remote)+'?fields=thumbnailLink',{headers})
      const link=new URL((await meta.json()).thumbnailLink)
-     if(link.origin==='https://lh3.googleusercontent.com')
+     if(/^https:\/\/lh[0-9]\.googleusercontent\.com$/.test(link.origin))
       thumb=await fetch(link.href,{headers,redirect:'error'})
     }else{
      thumb=await fetch(dbx+'get_thumbnail_v2',{method:'POST',headers:{...headers,'Dropbox-API-Arg':JSON.stringify({resource:{'.tag':'path',path:file.remote},format:'jpeg',size:'w640h480'})}})
     }
     const type=thumb?.headers.get('content-type')?.split(';')[0]
     if(thumb?.ok&&['image/jpeg','image/png','image/webp'].includes(type))
-     return new Response(thumb.body,{headers:{'Content-Type':type,'Cache-Control':'private, no-store'}})
+     return thumb
     await thumb?.body?.cancel()
    }catch{/* A provider may still be generating a preview. */}
+  }
+ // Authenticate the invitation once per group. Only return previews for
+ // photos belonging to this memorial, never provider URLs or access tokens.
+ if(post && path==='/api/previews'){
+  const {ids}=await input()
+  requireThat(Array.isArray(ids)&&ids.length>0&&ids.length<=6&&ids.every(x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x)),'Invalid preview request.',400)
+  const rows=await sql("SELECT id,remote FROM items WHERE page=? AND mime LIKE 'image/%' AND id IN ("+ids.map(()=>'?').join(',')+")",id,...ids).all()
+  requireThat(rows.results.length===ids.length,'Gallery changed. Refresh to continue.',404)
+  const headers=auth(await access()),parts=new FormData()
+  await Promise.all(rows.results.map(async file=>{
+   try{
+    const thumb=await thumbnail(file,headers)
+    if(!thumb)return
+    const blob=await thumb.blob()
+    if(blob.size&&blob.size<=1048576)parts.append(file.id,blob,'preview')
+   }catch{/* A failed tile can retry independently. */}
+  }))
+  parts.append('complete','1')
+  return new Response(parts)
+ }
+ if(!post && path==='/api/file'){
+  const file=await sql('SELECT * FROM items WHERE page=? AND id=?',id,u.searchParams.get('id')||'').first()
+  requireThat(file,'File unavailable',404)
+  const headers=auth(await access())
+  if(u.searchParams.has('preview')&&file.mime.startsWith('image/')){
+   const thumb=await thumbnail(file,headers)
+   if(thumb)return new Response(thumb.body,{headers:{'Content-Type':thumb.headers.get('content-type')}})
   }
   const res=p==='google'?await remote(drive+'/'+encodeURIComponent(file.remote)+'?alt=media',{headers}):await remote(dbx+'download',{method:'POST',headers:{...headers,'Dropbox-API-Arg':JSON.stringify({path:file.remote})}})
   return new Response(res.body,{headers:{'Content-Type':file.mime,'Content-Disposition':'attachment','Cache-Control':'no-store'}})

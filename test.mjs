@@ -185,6 +185,13 @@ for(const provider of ['google','dropbox']){
  }
  for(const viewer of [guest,owner])assert.deepEqual((await gallery(viewer)).items.map(x=>x.id),[...prior,...batch])
  assert.equal(await (await call('file?id='+batch[0]+'&preview=1',guest)).text(),'preview')
+ const grouped=await post('previews',guest,{ids:batch})
+ assert.equal(grouped.status,200)
+ assert.match(grouped.headers.get('cache-control'),/no-store/)
+ const images=await grouped.formData()
+ for(const item of batch)assert.equal(await images.get(item).text(),'preview')
+ assert.equal((await post('previews',guest,{ids:[batch[0],'0'.repeat(32)]})).status,404)
+ assert.equal((await post('previews',guest,{ids:Array(7).fill(batch[0])})).status,400)
  for(const item of batch)assert.equal((await post('delete',owner,{item})).status,200)
  const replacement=await (await post('invite',owner)).json()
  assert.equal((await call('page',guest)).status,403)

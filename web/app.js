@@ -37,6 +37,7 @@ async function api(path,body,access=key,signal){
  const headers=access?{Authorization:'Bearer '+access}:{}
  const res=await fetch('/api/'+path,{signal,method:body?'POST':'GET',headers,body:body instanceof File?body:JSON.stringify(body)})
  if(!res.ok)throw Error((await res.text()).slice(0,200))
+ if(path==='previews')return res.formData()
  if(path.startsWith('file?'))return res.blob()
  return res.json()
 }
@@ -450,47 +451,86 @@ async function pick(x){
  }catch(e){alert(e.message)}
  finally{busy=false;arrange.disabled=false}
 }
-// Only retain URLs while the tile is near the viewport.
-const queue=new Set(),visible=new Set()
-let running=0
+// Cache compressed bytes only in this document. Release offscreen image URLs
+// so the browser can discard decoded pixels independently of this cache.
+const previews=new Map(),visible=new Set(),pending=new Set(),fallback=new Set()
+let retained=0,batches=0,singles=0
+function rememberPreview(id,blob){
+ if(!blob?.size||blob.size>1048576||previews.has(id))return
+ previews.set(id,blob);retained+=blob.size
+ while(retained>12*1024*1024||previews.size>160){
+  const oldest=previews.keys().next().value
+  retained-=previews.get(oldest).size;previews.delete(oldest)
+ }
+}
 function release(tile){
- visible.delete(tile);queue.delete(tile)
- tile.load?.abort();tile.load=null
+ visible.delete(tile)
  const img=tile.querySelector('img')
  if(img){URL.revokeObjectURL(img.src);img.remove()}
 }
-async function loadTile(tile){
- const controller=tile.load=new AbortController()
+function paint(tile,blob){
  const label=tile.querySelector('small')
- label.textContent='Loading…'
- try{
-  const blob=await api('file?id='+tile.item.id+'&preview=1',undefined,key,controller.signal)
-  if(controller.signal.aborted||!tile.isConnected)return
-  const img=node('img');img.alt=''
-  img.onerror=()=>{
-   URL.revokeObjectURL(img.src);img.remove()
-   if(tile.load===controller)label.textContent='Open '+tile.item.mime.slice(6).toUpperCase()+' photo'
-  }
-  img.onload=()=>{if(tile.load===controller)label.textContent=''}
-  img.src=URL.createObjectURL(blob);tile.append(img)
- }catch{if(!controller.signal.aborted)label.textContent='Tap to open photo'}
+ if(!blob){label.textContent='Tap to open photo';tile.failed=true;return}
+ const img=node('img');img.alt='';img.decoding='async'
+ img.onerror=()=>{
+  if(!img.isConnected)return
+  URL.revokeObjectURL(img.src);img.remove()
+  label.textContent='Open '+tile.item.mime.slice(6).toUpperCase()+' photo'
+  tile.failed=true
+ }
+ img.onload=()=>{if(img.isConnected)label.textContent=''}
+ img.src=URL.createObjectURL(blob);tile.append(img)
+}
+function finishPreview(id,blob){
+ pending.delete(id);fallback.delete(id)
+ rememberPreview(id,blob)
+ for(const tile of visible)if(tile.item.id===id)paint(tile,blob)
+}
+async function group(ids){
+ let parts
+ try{parts=await api('previews',{ids})}catch{/* Retry through the individual endpoint. */}
+ for(const id of ids){
+  const blob=parts?.get(id)
+  if(blob?.size)finishPreview(id,blob)
+  else{pending.delete(id);fallback.add(id)}
+ }
 }
 function pump(){
- while(queue.size&&running<2){
-  const tile=queue.values().next().value
-  queue.delete(tile)
-  if(!tile.isConnected)continue
-  running++
-  loadTile(tile).finally(()=>{running--;pump()})
+ const waiting=[]
+ for(const tile of visible){
+  const id=tile.item.id
+  if(tile.failed||pending.has(id)||tile.querySelector('img'))continue
+  const cached=previews.get(id)
+  if(cached){paint(tile,cached);continue}
+  const {top,bottom}=tile.getBoundingClientRect()
+  waiting.push({id,distance:Math.max(0,top-innerHeight,-bottom)})
+ }
+ waiting.sort((a,b)=>a.distance-b.distance)
+ const fresh=[]
+ for(const {id} of waiting){
+  if(!fallback.has(id)){fresh.push(id);continue}
+  if(singles>=2)continue
+  pending.add(id);singles++
+  api('file?id='+id+'&preview=1').then(blob=>finishPreview(id,blob),()=>finishPreview(id,null))
+   .finally(()=>{singles--;pump()})
+ }
+ while(batches<2&&fresh.length){
+  const ids=fresh.splice(0,6)
+  for(const id of ids)pending.add(id)
+  batches++
+  group(ids).finally(()=>{batches--;pump()})
  }
 }
 const observer=new IntersectionObserver(entries=>{
  for(const {target,isIntersecting} of entries){
   if(!isIntersecting)release(target)
-  else if(!visible.has(target)&&target.isConnected){visible.add(target);queue.add(target)}
+  else if(!visible.has(target)&&target.isConnected){
+   target.failed=false;target.querySelector('small').textContent='Loading…'
+   visible.add(target)
+  }
  }
  pump()
-},{rootMargin:'240px 0px'})
+},{rootMargin:'650px 0px'})
 function selection(){
  $('clear').hidden=!chosen.size;$('download').disabled=!page.items.length
  $('download').textContent=chosen.size?'↓ Download selected ('+chosen.size+')':'↓ Download all (.zip)'
