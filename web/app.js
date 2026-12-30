@@ -704,7 +704,7 @@ book.className='guestbook'
 book.append(signature,node('div','Only the organizer sees the name you give for uploads or when you report a visit. Guestbook messages are visible to the family. You can browse without signing.'),sign,receipt)
 $('usage').after(book)
 activity.id='activity';activity.hidden=true
-$('page').querySelector('.privacy').before(activity)
+gallery.append(activity)
 let revision=0
 async function updateActivity(){
  const ticket=++revision
