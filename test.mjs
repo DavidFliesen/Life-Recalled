@@ -145,6 +145,18 @@ for(const provider of ['google','dropbox']){
  const stats=(await (await call('activity',owner)).json()).results
  for(const kind of ['comment','visit','upload'])assert.equal(stats.find(x=>x.kind===kind&&x.author==='Jane Smith')?.n,kind==='upload'?3:1)
  assert.equal(posted.entries[0].author,'Jane Smith')
+ assert.equal((await call('guestbook',guest)).status,200)
+ assert.deepEqual((await (await call('guestbook',guest)).json()).entries,[])
+ assert.equal((await post('guestbook',guest,{author:' ',message:'Hi'})).status,400)
+ const tribute=(await (await post('guestbook',guest,entry)).json()).entries[0]
+ assert.equal(tribute.author,'Jane Smith')
+ assert.equal((await post('guestbook',guest,{remove:tribute.id})).status,403)
+ assert.equal((await post('guestbook',guest,{enabled:false})).status,403)
+ assert.equal((await post('guestbook',owner,{enabled:false})).status,200)
+ assert.equal((await post('guestbook',guest,entry)).status,409)
+ assert.equal((await (await call('activity',owner)).json()).results.find(x=>x.kind==='tribute').n,1)
+ assert.equal((await post('guestbook',owner,{enabled:true})).status,200)
+ assert.deepEqual((await (await post('guestbook',owner,{remove:tribute.id})).json()).entries,[])
  const removal={remove:posted.entries[0].id}
  assert.equal((await post(mod,guest,removal)).status,403)
  for(const endpoint of [mod,'moderate']){

@@ -258,10 +258,10 @@ function discussion(x){
  panel.className='discussion';head.className='threadHead'
  status.setAttribute('role','status')
  let pending=false
- const form=node('form'),author=node('input'),message=node('textarea'),submit=node('button','Post comment')
+ const form=node('form'),author=node('input'),message=node('textarea'),submit=node('button',x.book?'Sign guestbook':'Post comment')
  author.value=credit.value
  author.required=message.required=true
- author.maxLength=80;message.maxLength=500;message.rows=3
+ author.maxLength=80;message.maxLength=x.book?1000:500;message.rows=3
  author.autocomplete='name';author.name='author';message.name='message';submit.type='submit'
  const nameLabel=node('label','Your name (required)'),textLabel=node('label','Share a memory (required)')
  nameLabel.append(author);textLabel.append(message)
@@ -272,16 +272,16 @@ function discussion(x){
   if(pending)return
   pending=submit.disabled=true
   try{
-   const data=await api(action+'?item='+x.id,body)
+   const data=await api(x.book?'guestbook':action+'?item='+x.id,body)
    if(page.owner&&body)updateActivity()
    x.commentCount=data.entries.length
    if(x.counter)x.counter.textContent=countText(x.commentCount)
    if(!panel.isConnected)return
-   page.paused=data.paused;updateSwitch()
-   head.replaceChildren(node('h3','Comments ('+x.commentCount+')'))
-   if(page.owner)head.append(button(data.locked?'Allow comments on photo':'Turn off for photo',()=>load('moderate',{enabled:data.locked})))
+   if(!x.book){page.paused=data.paused;updateSwitch()}
+   head.replaceChildren(node('h3',(x.book?'Guestbook entries (':'Comments (')+x.commentCount+')'))
+   if(page.owner)head.append(button(x.book?(data.locked?'Reopen guestbook':'Close to new entries'):data.locked?'Allow comments on photo':'Turn off for photo',()=>load('moderate',{enabled:data.locked})))
    form.hidden=data.paused||data.locked||x.commentCount>=500
-   status.textContent=data.paused?'Comments are off for this memorial.':form.hidden?'Comments are closed for this photo.':''
+   status.textContent=data.paused?'Comments are off for this memorial.':form.hidden?(x.book?'The guestbook is closed to new entries.':'Comments are closed for this photo.'):''
    if(action==='comments'&&body)message.value=''
    list.replaceChildren()
    for(const entry of data.entries){
@@ -438,21 +438,55 @@ const arrange=button('Reorder photos',()=>{
 })
 caption.append(size);options.append(caption,arrange,commentSwitch)
 hint.setAttribute('role','status')
-grid.before(options,hint)
+const moveBar=node('div'),destination=node('select'),moveControls=node('div')
+moveBar.className='moveBar'
+destination.setAttribute('aria-label','New photo position')
+const go=button('Move here',()=>{
+ const target=photos()[Number(destination.value)]
+ if(target&&target.id!==moving)pick(target)
+})
+const cancelMove=button('Cancel',()=>{moving='';render()})
+moveControls.append(destination,go,cancelMove)
+moveBar.append(hint,moveControls)
+grid.before(options,moveBar)
+function moveState(){
+ moveBar.hidden=moving===null
+ moveControls.hidden=!moving
+ if(!moving){hint.textContent='Tap the photo you want to move.';return}
+ const list=photos(),index=list.findIndex(f=>f.id===moving)
+ destination.replaceChildren(...list.map((f,i)=>new Option('Position '+(i+1),String(i))))
+ destination.value=String(index)
+ destination.onchange=()=>{go.disabled=Number(destination.value)===index}
+ go.disabled=true
+ hint.textContent='Photo '+(index+1)+' selected. Choose a position or tap a different photo.'
+}
 async function pick(x){
  if(busy)return
  if(!moving||moving===x.id){
   moving=moving?'':x.id
   for(const tile of grid.querySelectorAll('button'))tile.setAttribute('aria-pressed',String(tile.item.id===moving))
-  hint.textContent=moving?'Tap another photo to move this one to its position. Tap the same photo to cancel.':'Tap a photo to move it.'
+  moveState()
   return
  }
- busy=true;arrange.disabled=true
+ const source=moving,position=photos().findIndex(f=>f.id===x.id)+1
+ busy=true
+ for(const el of [arrange,destination,go,cancelMove])el.disabled=true
+ hint.textContent='Saving photo order…'
  try{
-  await api('move',{from:moving,to:x.id})
-  moving='';await refresh();hint.textContent='Order saved for everyone. Tap another photo or choose Done.'
- }catch(e){alert(e.message)}
- finally{busy=false;arrange.disabled=false;selection()}
+  const updated=await api('move',{from:source,to:x.id})
+  page.items=updated.items
+  moving=''
+  render()
+  hint.textContent='Saved at position '+position+'. Tap another photo or choose Done.'
+  const target=Array.from(grid.querySelectorAll('button')).find(b=>b.item?.id===source)
+  if(target){target.classList.add('justMoved');target.scrollIntoView({block:'center'})}
+ }catch(e){moveState();alert(e.message)}
+ finally{
+  busy=false
+  for(const el of [arrange,destination,cancelMove])el.disabled=false
+  go.disabled=!moving||photos()[Number(destination.value)]?.id===moving
+  selection()
+ }
 }
 // Cache compressed bytes only in this document. Release offscreen image URLs
 // so the browser can discard decoded pixels independently of this cache.
@@ -598,8 +632,7 @@ function render(){
  arrange.hidden=!page.owner||photos().length<2
  arrange.textContent=sorting?'Done':'Reorder photos'
  arrange.className=sorting?'primary':''
- hint.hidden=!sorting
- hint.textContent=moving?'Tap the destination photo.':'Tap a photo to move it.'
+ moveState()
  $('filters').hidden=sorting
  $('upload').hidden=sorting
  grid.classList.toggle('sorting',sorting)
@@ -630,15 +663,35 @@ function render(){
    x.counter=node('div',countText(x.commentCount))
    footer.append(x.counter)
   }
+  if(sorting)footer.prepend(node('strong','#'+(grid.children.length+1)+' '))
   card.append(box,b,footer);grid.append(card)
  }
  $('empty').hidden=!!grid.children.length
 }
+const tabs=node('nav'),gallery=node('div'),videoTab=node('section'),tributes=node('section')
+tabs.className='memorialTabs'
+tabs.setAttribute('aria-label','Memorial sections')
+videoTab.append(node('h2','Memorial Video'),node('p','Work in progress'),node('p','The family is preparing a memorial video. Please check back soon.'))
+tributes.id='tributes'
+tributes.append(node('h2','Guestbook'),node('p','Share a memory, a story or a message of comfort for the family.'))
+const galleryStart=$("refresh").parentElement
+galleryStart.before(tabs,gallery,videoTab,tributes)
+while(tributes.nextElementSibling&&!tributes.nextElementSibling.matches('.privacy'))gallery.append(tributes.nextElementSibling)
+const sections=[gallery,videoTab,tributes]
+function openSection(i){
+ sections.forEach((section,n)=>{
+  section.hidden=n!==i
+  tabs.children[n].setAttribute('aria-pressed',String(n===i))
+ })
+ if(i===2&&!tributes.querySelector('.discussion'))tributes.append(discussion({book:true}))
+}
+for(const [i,title] of ['Memories','Memorial Video','Guestbook'].entries())tabs.append(button(title,()=>openSection(i)))
+openSection(0)
 const credit=node('input'),signature=node('label','Your name (optional for uploads)')
 credit.maxLength=80;credit.autocomplete='name';credit.id='credit'
 signature.append(credit)
 const sign=button('Let the organizer know I visited',async()=>{
- if(!/\p{L}/u.test(credit.value)){credit.focus();receipt.textContent='Enter your name to sign the guestbook.';return}
+ if(!/\p{L}/u.test(credit.value)){credit.focus();receipt.textContent='Enter your name to report your visit.';return}
  sign.disabled=true
  try{
   await api('visit',{author:credit.value})
@@ -648,7 +701,7 @@ const sign=button('Let the organizer know I visited',async()=>{
 const receipt=node('div'),book=node('div'),activity=node('section')
 receipt.setAttribute('role','status')
 book.className='guestbook'
-book.append(signature,node('div','Only the organizer sees the name you give for uploads or when you sign the guestbook. You can browse without signing.'),sign,receipt)
+book.append(signature,node('div','Only the organizer sees the name you give for uploads or when you report a visit. Guestbook messages are visible to the family. You can browse without signing.'),sign,receipt)
 $('usage').after(book)
 activity.id='activity';activity.hidden=true
 $('page').querySelector('.privacy').before(activity)
@@ -663,14 +716,14 @@ async function updateActivity(){
  head.append(node('h2','Memorial activity'),button('Refresh activity',updateActivity))
  summary.setAttribute('role','status')
  summary.textContent='Checking activity…'
- activity.replaceChildren(head,summary,list,node('small','Only you see this summary. Names are self-reported. Matching names are grouped together. Visits appear only when someone signs the guestbook.'))
+ activity.replaceChildren(head,summary,list,node('small','Only you see this summary. Names are self-reported. Matching names are grouped together. Visits appear only when someone reports a visit.'))
  try{
   const {stamp,results}=await api('activity')
   if(ticket!==revision)return
   const people=new Map(),storageKey='lrSeen.'+page.id
   for(const {author,kind,n,latest} of results){
    const name=author?.trim().replace(/\s+/g,' '),id=name?.toLowerCase()??null
-   if(!people.has(id))people.set(id,{name:name||'Unnamed uploads',comment:0,upload:0,visit:0,latest})
+   if(!people.has(id))people.set(id,{name:name||'Unnamed uploads',comment:0,tribute:0,upload:0,visit:0,latest})
    const row=people.get(id)
    if(kind==='visit')row.visit=Math.max(row.visit,latest)
    else row[kind]+=n
@@ -680,12 +733,12 @@ async function updateActivity(){
    list.replaceChildren()
    let fresh=0,total=0
    for(const person of people.values()){
-    const {name,comment,upload,visit,latest}=person
-    const row=node('article'),posts=comment+upload
+    const {name,comment,tribute,upload,visit,latest}=person
+    const row=node('article'),posts=comment+tribute+upload
     total+=posts
-    row.append(node('strong',name),node('span',posts+' post'+(posts===1?'':'s')+' · '+countText(comment)+' · '+upload+' upload'+(upload===1?'':'s')))
+    row.append(node('strong',name),node('span',posts+' post'+(posts===1?'':'s')+' · '+countText(comment)+' · '+tribute+' guestbook '+(tribute===1?'entry':'entries')+' · '+upload+' upload'+(upload===1?'':'s')))
     if(latest>seen&&seen){fresh++;row.prepend(node('b','New'))}
-    row.append(node('div','Last activity · '+date(latest)+(visit&&visit!==latest?' · Signed guestbook '+date(visit):visit?' · Signed guestbook':'')))
+    row.append(node('div','Last activity · '+date(latest)+(visit&&visit!==latest?' · Reported visit '+date(visit):visit?' · Reported visit':'')))
     list.append(row)
    }
    summary.textContent=total+(total===1?' post':' posts')+(seen?' · '+fresh+(fresh===1?' entry':' entries')+' with new activity since '+date(seen):' · Most recent first')

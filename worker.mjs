@@ -288,15 +288,18 @@ async function route(r,e,ctx){
   requireThat(changed,'The invitation changed. Refresh before replacing it.',409)
   return json({guest})
  }
- if(['/api/activity','/api/visit','/api/upload','/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
+ if(['/api/guestbook','/api/activity','/api/visit','/api/upload','/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
   await e.DB.batch([
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_pages (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
+   sql('CREATE TABLE IF NOT EXISTS tributes (id TEXT PRIMARY KEY, page TEXT NOT NULL REFERENCES memorials(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS closed_books (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
    sql('CREATE TABLE IF NOT EXISTS visitors (page TEXT REFERENCES memorials(id) ON DELETE CASCADE, person TEXT, author TEXT, seen INTEGER, PRIMARY KEY(page,person))'),
    sql('CREATE TABLE IF NOT EXISTS contributors (item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_photos (item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE)')
   ])
+  await sql('CREATE INDEX IF NOT EXISTS tribute_page ON tributes(page,created)').run()
   await sql('CREATE INDEX IF NOT EXISTS comments_item ON comments(item,created)').run()
   initialized.add(e.DB)
  }
@@ -304,6 +307,30 @@ async function route(r,e,ctx){
   const name=typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim():''
   requireThat(/\p{L}/u.test(name)&&name.length<=80,'Enter a name of up to 80 characters.',400)
   return name
+ }
+ if(path==='/api/guestbook'){
+  if(post){
+   const data=await input()
+   if(typeof data?.remove==='string'){
+    requireThat(owner)
+    await sql('DELETE FROM tributes WHERE page=? AND id=?',id,data.remove).run()
+   }else if(typeof data?.enabled==='boolean'){
+    requireThat(owner)
+    await sql(data.enabled?'DELETE FROM closed_books WHERE page=?':'INSERT OR IGNORE INTO closed_books VALUES (?)',id).run()
+   }else{
+    const author=activityName(data?.author)
+    const message=typeof data?.message==='string'?data.message.replace(/[\p{Cc}\p{Cf}]/gu,' ').trim():''
+    requireThat(message&&message.length<=1000,'Enter a message of up to 1,000 characters.',400)
+    const limit=await e.START_LIMIT.limit({key:await digest('tribute:'+id+':'+(r.headers.get('CF-Connecting-IP')||'unknown'))})
+    requireThat(limit.success,'Please wait before posting again.',429)
+    const added=await sql(`INSERT INTO tributes SELECT ?,?,?,?,?
+     WHERE NOT EXISTS (SELECT 1 FROM closed_books WHERE page=?)
+     AND (SELECT count(*) FROM tributes WHERE page=?)<500 RETURNING id`,rand(),id,author,message,now(),id,id).first()
+    requireThat(added,'The guestbook is closed to new entries.',409)
+   }
+  }
+  const entries=(await sql('SELECT id,author,message,created FROM tributes WHERE page=? ORDER BY created DESC,rowid DESC',id).all()).results
+  return json({entries,locked:!!await sql('SELECT 1 FROM closed_books WHERE page=?',id).first()})
  }
  if(post&&path==='/api/visit'){
   requireThat(!owner)
@@ -318,9 +345,10 @@ async function route(r,e,ctx){
   const stamp=now()
   const {results}=await sql(`SELECT author,kind,count(*) AS n,max(t) AS latest FROM (
    SELECT c.author, 'comment' AS kind,c.created AS t FROM comments c JOIN items i ON i.id=c.item WHERE i.page=?
+   UNION ALL SELECT author,'tribute',created FROM tributes WHERE page=?
    UNION ALL SELECT a.author,'upload',i.created FROM items i LEFT JOIN contributors a ON i.id=a.item WHERE i.page=?
    UNION ALL SELECT author,'visit',seen FROM visitors WHERE page=?
-  ) GROUP BY author,kind ORDER BY latest DESC`,id,id,id).all()
+  ) GROUP BY author,kind ORDER BY latest DESC`,id,id,id,id).all()
   return json({stamp,results})
  }
  if(path==='/api/comments'||path==='/api/moderate'){
@@ -375,7 +403,8 @@ async function route(r,e,ctx){
     sql('UPDATE gallery_order SET sequence=? WHERE page=? AND sequence=? RETURNING page',sequence,id,saved.sequence):
     sql('INSERT OR IGNORE INTO gallery_order SELECT ?,? WHERE EXISTS (SELECT 1 FROM memorials WHERE id=?) RETURNING page',id,sequence,id)).first()
    requireThat(changed,'Order changed. Refresh and try again.',409)
-   return json(true)
+   items.splice(b,0,...items.splice(a,1))
+   return json({items})
   }
   const paused=!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first()
   return json({removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
