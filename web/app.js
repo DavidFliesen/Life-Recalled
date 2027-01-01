@@ -637,6 +637,9 @@ function selection(){
 function render(){
  observer.disconnect();visible.forEach(release)
  const rows=page.items
+ cover.item=photos()[0]
+ cover.hidden=!cover.item
+ if(cover.item)observer.observe(cover)
  if(!page.owner||photos().length<2)moving=null
  if(moving && !rows.some(x=>x.id===moving))moving=''
  const sorting=moving!==null
@@ -732,7 +735,22 @@ const galleryStart=$("refresh").parentElement
 galleryStart.before(tabs,videoTab,gallery,tributes)
 while(tributes.nextElementSibling&&!tributes.nextElementSibling.matches('.privacy'))gallery.append(tributes.nextElementSibling)
 const sections=[videoTab,gallery,tributes]
+const cover=button('',()=>openSection(1))
+cover.id='coverPhoto'
+cover.ariaLabel='Open photos'
+cover.append(node('small','Loading…'))
+cover.hidden=true
+$('years').after(cover)
+const promptChoice=node('h2','Choose a section')
+promptChoice.id='chooseSection'
+tabs.before(promptChoice)
+const actions=$('upload').parentElement
 function openSection(i){
+ const landing=i===-1
+ $('page').classList.toggle('landing',landing)
+ promptChoice.hidden=!landing
+ actions.hidden=landing
+ if(!landing&&page)window.scrollTo(0,0)
  sections.forEach((section,n)=>{
   section.hidden=n!==i
   tabs.children[n].setAttribute('aria-pressed',String(n===i))
@@ -748,7 +766,7 @@ for(const [i,title] of ['Videos','Photos','Guestbook'].entries()){
  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
  path.setAttribute('d',icons[i]);svg.append(path);b.prepend(svg);tabs.append(b)
 }
-openSection(0)
+openSection(-1)
 const credit=node('input'),signature=node('label','Your name (optional for uploads)')
 credit.maxLength=80;credit.autocomplete='name';credit.id='credit'
 signature.append(credit)
