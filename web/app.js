@@ -690,15 +690,17 @@ function showVideo(){
  if(page.drive){
   const base='https://drive.google.com/file/d/'+page.drive
   const frame=node('iframe'),link=node('a','Open video in Google Drive ↗')
-  frame.title='Memorial video for '+page.name
+  frame.title=page.videoTitle||'Memorial video for '+page.name
   frame.allowFullscreen=true
   frame.referrerPolicy='no-referrer'
   frame.src=base+'/preview'
   link.href=base+'/view';link.target='_blank';link.rel='noopener noreferrer'
-  videoTab.append(frame,link)
+  videoTab.append(node('h2',frame.title),frame,link)
  }else if(!videos.length)videoTab.append(node('h2','Memorial video'),node('p','No videos have been shared yet.'))
  if(page.owner){
   const edit=node('details'),field=node('input'),status=node('p')
+  const title=node('input'),label=node('label','Video title')
+  title.maxLength=120;title.value=page.videoTitle||'';label.append(title)
   field.type='url';field.placeholder='Paste a Google Drive video link'
   field.setAttribute('aria-label','Google Drive video link')
   if(page.drive)field.value='https://drive.google.com/file/d/'+page.drive+'/view'
@@ -707,9 +709,9 @@ function showVideo(){
    const drive=field.value.trim().match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]{10,120})(?:[/?#]|$)/)?.[1]
    if(!drive){status.textContent='Paste a Google Drive file link.';return}
    save.disabled=true
-   try{await api('video',{drive});await refresh()}catch(e){status.textContent=e.message;save.disabled=false}
+   try{await api('video',{drive,title:title.value});await refresh()}catch(e){status.textContent=e.message;save.disabled=false}
   })
-  edit.append(node('summary',page.drive?'Manage featured video':'Add a featured video'),node('p','Choose a video your family can view. Google Drive sharing settings still apply.'),field,save,status)
+  edit.append(node('summary',page.drive?'Manage featured video':'Add a featured video'),node('p','Choose a video your family can view. Google Drive sharing settings still apply.'),field,label,save,status)
   if(page.drive)edit.append(button('Remove from page',async()=>{
    if(!confirm('Remove the featured video from this page? The file stays in Drive.'))return
    try{await api('video',{drive:''});await refresh()}catch(e){status.textContent=e.message}

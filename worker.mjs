@@ -287,6 +287,7 @@ async function route(r,e,ctx){
    sql('CREATE TABLE IF NOT EXISTS family_links (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, hash TEXT NOT NULL, sealed TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS featured_video (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, drive TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS video_titles (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, title TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_pages (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
    sql('CREATE TABLE IF NOT EXISTS tributes (id TEXT PRIMARY KEY, page TEXT NOT NULL REFERENCES memorials(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
@@ -314,10 +315,13 @@ async function route(r,e,ctx){
  }
  if(post&&path==='/api/video'){
   requireThat(owner)
-  const {drive}=await input()
+  const {drive,title=''}=await input()
+  requireThat(typeof title==='string'&&title.length<=120,'Use a title up to 120 characters.',400)
   requireThat(typeof drive==='string'&&(!drive||/^[a-zA-Z0-9_-]{10,120}$/.test(drive)),'Invalid Drive file ID.',400)
-  if(drive)await sql('INSERT OR REPLACE INTO featured_video VALUES (?,?)',id,drive).run()
-  else await sql('DELETE FROM featured_video WHERE page=?',id).run()
+  await e.DB.batch([
+   drive?sql('INSERT OR REPLACE INTO featured_video VALUES (?,?)',id,drive):sql('DELETE FROM featured_video WHERE page=?',id),
+   drive&&title.trim()?sql('INSERT OR REPLACE INTO video_titles VALUES (?,?)',id,title.trim()):sql('DELETE FROM video_titles WHERE page=?',id)
+  ])
   return json(true)
  }
  function activityName(value){
@@ -424,7 +428,7 @@ async function route(r,e,ctx){
    return json({items})
   }
   const paused=!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first()
-  const video=await sql('SELECT drive FROM featured_video WHERE page=?',id).first()
+  const video=await sql('SELECT drive,title FROM featured_video LEFT JOIN video_titles USING(page) WHERE page=?',id).first()
   let invitation
   if(page.guest&&!removing){
    const saved=await sql('SELECT sealed FROM family_links WHERE page=? AND hash=?',id,page.guest).first()
@@ -436,7 +440,7 @@ async function route(r,e,ctx){
     await retainInvite(bearer.slice(7),page.guest)
    }
   }
-  return json({invitation,drive:video?.drive||'',removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
+  return json({invitation,videoTitle:video?.title||'',drive:video?.drive||'',removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
 
