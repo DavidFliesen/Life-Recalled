@@ -50,7 +50,7 @@ $('close').onclick=()=>$('modal').close()
 window.onunhandledrejection=e=>{alert(e.reason.message||'Please try again.')}
 function link(token){
  const input=node('input');input.readOnly=true;input.value=location.origin+'/#'+token
- return [input,button('Copy link',async e=>{input.select();await navigator.clipboard.writeText(input.value);e.target.textContent='Copied'})]
+ return [input,button('Copy link',async e=>{input.select();try{await navigator.clipboard.writeText(input.value);e.target.textContent='Copied'}catch{e.target.textContent='Select and copy the link above'}})]
 }
 function saved(storage){
  try{return JSON.parse(window[storage].getItem('lr.organizers')||'{}')}catch{return {}}
@@ -129,6 +129,18 @@ function manage(){
  const remove=button('Delete memorial…',()=>confirmRemoval(page,key))
  remove.style.color='#952733'
  controls.push(node('hr'),remove)
+ if(page.linked&&!page.removing){
+  const family=[node('h3','Family invitation')]
+  if(currentGuest){
+   const [url,copy]=link(currentGuest)
+   copy.textContent='Copy current family invitation link'
+   family.push(url,copy)
+  }else if(page.invited){
+   family.push(node('p','To recover an older invitation, open the existing family link in another tab, then refresh this page. Replacing it will disable the old link.'))
+  }
+  family.push(button(page.invited?'Replace family link…':'Create family invitation',newInvite))
+  controls.unshift(...family,node('hr'),node('h3','Private organizer access'))
+ }
  show('Manage memorial',...controls)
 }
 function confirmRemoval(target,access,home=false){
@@ -216,7 +228,7 @@ async function newInvite(){
   shareDialog()
  }catch(err){alert(err.message)}finally{inviting=false}
 }
-$('share').onclick=()=>currentGuest?shareDialog():newInvite()
+$('share').onclick=()=>currentGuest?shareDialog():page.invited?manage():newInvite()
 $('exit').onclick=()=>{sessionStorage.removeItem('lr');sessionStorage.removeItem('draft');location.replace('/')}
 function updateProvider(){
  $('submit').textContent='Continue with '+provider($('provider').value)
@@ -671,21 +683,63 @@ function render(){
 const tabs=node('nav'),gallery=node('div'),videoTab=node('section'),tributes=node('section')
 tabs.className='memorialTabs'
 tabs.setAttribute('aria-label','Memorial sections')
-videoTab.append(node('h2','Memorial Video'),node('p','Work in progress'),node('p','The family is preparing a memorial video. Please check back soon.'))
+videoTab.className='films'
+function showVideo(){
+ videoTab.replaceChildren()
+ const videos=page.items.filter(x=>x.mime.startsWith('video/'))
+ if(page.drive){
+  const base='https://drive.google.com/file/d/'+page.drive
+  const frame=node('iframe'),link=node('a','Open video in Google Drive ↗')
+  frame.title='Memorial video for '+page.name
+  frame.allowFullscreen=true
+  frame.referrerPolicy='no-referrer'
+  frame.src=base+'/preview'
+  link.href=base+'/view';link.target='_blank';link.rel='noopener noreferrer'
+  videoTab.append(frame,link)
+ }else if(!videos.length)videoTab.append(node('h2','Memorial video'),node('p','No videos have been shared yet.'))
+ if(page.owner){
+  const edit=node('details'),field=node('input'),status=node('p')
+  field.type='url';field.placeholder='Paste a Google Drive video link'
+  field.setAttribute('aria-label','Google Drive video link')
+  if(page.drive)field.value='https://drive.google.com/file/d/'+page.drive+'/view'
+  status.setAttribute('role','status')
+  const save=button('Save video',async()=>{
+   const drive=field.value.trim().match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]{10,120})(?:[/?#]|$)/)?.[1]
+   if(!drive){status.textContent='Paste a Google Drive file link.';return}
+   save.disabled=true
+   try{await api('video',{drive});await refresh()}catch(e){status.textContent=e.message;save.disabled=false}
+  })
+  edit.append(node('summary',page.drive?'Manage featured video':'Add a featured video'),node('p','Choose a video your family can view. Google Drive sharing settings still apply.'),field,save,status)
+  if(page.drive)edit.append(button('Remove from page',async()=>{
+   if(!confirm('Remove the featured video from this page? The file stays in Drive.'))return
+   try{await api('video',{drive:''});await refresh()}catch(e){status.textContent=e.message}
+  }))
+  videoTab.append(edit)
+ }
+ if(videos.length)videoTab.append(node('h2','Family videos'),...videos.map(x=>button('▷ '+x.name,()=>preview(x))))
+}
 tributes.id='tributes'
 tributes.append(node('h2','Guestbook'),node('p','Share a memory, a story or a message of comfort for the family.'))
 const galleryStart=$("refresh").parentElement
-galleryStart.before(tabs,gallery,videoTab,tributes)
+galleryStart.before(tabs,videoTab,gallery,tributes)
 while(tributes.nextElementSibling&&!tributes.nextElementSibling.matches('.privacy'))gallery.append(tributes.nextElementSibling)
-const sections=[gallery,videoTab,tributes]
+const sections=[videoTab,gallery,tributes]
 function openSection(i){
  sections.forEach((section,n)=>{
   section.hidden=n!==i
   tabs.children[n].setAttribute('aria-pressed',String(n===i))
  })
+ if(i!==0)videoTab.replaceChildren()
+ else if(page&&!videoTab.childElementCount)showVideo()
  if(i===2&&!tributes.querySelector('.discussion'))tributes.append(discussion({book:true}))
 }
-for(const [i,title] of ['Memories','Memorial Video','Guestbook'].entries())tabs.append(button(title,()=>openSection(i)))
+const icons=['M3 4h18v16H3z M10 8l6 4-6 4z','M3 3h18v18H3z M3 17l6-6 5 5 3-3 4 4 M16 7a1 1 0 1 0 .01 0','M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14']
+for(const [i,title] of ['Videos','Photos','Guestbook'].entries()){
+ const b=button(title,()=>openSection(i)),svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ const path=document.createElementNS(svg.namespaceURI,'path')
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+ path.setAttribute('d',icons[i]);svg.append(path);b.prepend(svg);tabs.append(b)
+}
 openSection(0)
 const credit=node('input'),signature=node('label','Your name (optional for uploads)')
 credit.maxLength=80;credit.autocomplete='name';credit.id='credit'
@@ -702,7 +756,7 @@ const receipt=node('div'),book=node('div'),activity=node('section')
 receipt.setAttribute('role','status')
 book.className='guestbook'
 book.append(signature,node('div','Only the organizer sees the name you give for uploads or when you report a visit. Guestbook messages are visible to the family. You can browse without signing.'),sign,receipt)
-$('usage').after(book)
+gallery.prepend($('usage'),book)
 activity.id='activity';activity.hidden=true
 gallery.append(activity)
 let revision=0
@@ -756,6 +810,8 @@ async function updateActivity(){
 }
 async function refresh(firstVisit=false){
  page=await api('page')
+ currentGuest=page.invitation||''
+ if(!videoTab.hidden)showVideo()
  updateActivity()
  if(firstVisit===true&&!page.owner){
   // Remember each invitation in this tab without retaining another copy of the link.
@@ -767,7 +823,7 @@ async function refresh(firstVisit=false){
  $('welcome').hidden=true;$('page').hidden=$('nav').hidden=false
  $('title').textContent=page.name;$('years').textContent=page.dates
  $('manage').hidden=!page.owner;$('share').hidden=!page.owner||!page.linked
- $('share').textContent=page.invited&&!currentGuest?'Replace family link':'Invite family'
+ $('share').textContent=page.invited&&!currentGuest?'Family invitation':'Invite family'
  $('upload').disabled=uploading||!page.linked||page.removing
  if(page.removing){
   $('share').hidden=true

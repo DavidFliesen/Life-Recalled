@@ -264,6 +264,8 @@ async function route(r,e,ctx){
   const condition=mode==='delete'?' AND used=0 AND NOT EXISTS (SELECT 1 FROM items WHERE page=?)':' AND used=COALESCE((SELECT SUM(bytes) FROM items WHERE page=?),0)'
   const args=[id,id]
   await e.DB.batch([
+   sql('CREATE TABLE IF NOT EXISTS family_links (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, hash TEXT NOT NULL, sealed TEXT NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS featured_video (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, drive TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
    sql('DELETE FROM memorials WHERE id=?'+condition,...args),
    ...['approvals','gallery_order','items'].map(table=>sql('DELETE FROM '+table+' WHERE page=? AND NOT EXISTS (SELECT 1 FROM memorials WHERE id=?)',id,id))
@@ -280,16 +282,10 @@ async function route(r,e,ctx){
   await e.DB.batch([sql('DELETE FROM approvals WHERE page=?',id),sql('UPDATE memorials SET credential=NULL,guest=NULL WHERE id=?',id)])
   return json(true)
  }
- if(post && path==='/api/invite'){
-  requireThat(owner && page.credential)
-  const guest=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
-   .replaceAll('+','-').replaceAll('/','_').slice(0,22)
-  const changed=await sql('UPDATE memorials SET guest=? WHERE id=? AND guest IS ? AND credential IS NOT NULL RETURNING id',await digest(guest),id,page.guest).first()
-  requireThat(changed,'The invitation changed. Refresh before replacing it.',409)
-  return json({guest})
- }
- if(['/api/guestbook','/api/activity','/api/visit','/api/upload','/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
+ if(['/api/invite','/api/video','/api/guestbook','/api/activity','/api/visit','/api/upload','/api/page','/api/move','/api/comments','/api/moderate'].includes(path)&&!initialized.has(e.DB)){
   await e.DB.batch([
+   sql('CREATE TABLE IF NOT EXISTS family_links (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, hash TEXT NOT NULL, sealed TEXT NOT NULL)'),
+   sql('CREATE TABLE IF NOT EXISTS featured_video (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE, drive TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS gallery_order (page TEXT PRIMARY KEY, sequence TEXT NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, author TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL)'),
    sql('CREATE TABLE IF NOT EXISTS muted_pages (page TEXT PRIMARY KEY REFERENCES memorials(id) ON DELETE CASCADE)'),
@@ -302,6 +298,27 @@ async function route(r,e,ctx){
   await sql('CREATE INDEX IF NOT EXISTS tribute_page ON tributes(page,created)').run()
   await sql('CREATE INDEX IF NOT EXISTS comments_item ON comments(item,created)').run()
   initialized.add(e.DB)
+ }
+ async function retainInvite(token,hash){
+  const sealed=await crypt(e,'family:'+id,token)
+  await sql('INSERT OR REPLACE INTO family_links SELECT id,guest,? FROM memorials WHERE id=? AND guest=?',sealed,id,hash).run()
+ }
+ if(post && path==='/api/invite'){
+  requireThat(owner && page.credential)
+  const guest=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+   .replaceAll('+','-').replaceAll('/','_').slice(0,22)
+  const changed=await sql('UPDATE memorials SET guest=? WHERE id=? AND guest IS ? AND credential IS NOT NULL RETURNING id',await digest(guest),id,page.guest).first()
+  requireThat(changed,'The invitation changed. Refresh before replacing it.',409)
+  await retainInvite(guest,await digest(guest))
+  return json({guest})
+ }
+ if(post&&path==='/api/video'){
+  requireThat(owner)
+  const {drive}=await input()
+  requireThat(typeof drive==='string'&&(!drive||/^[a-zA-Z0-9_-]{10,120}$/.test(drive)),'Invalid Drive file ID.',400)
+  if(drive)await sql('INSERT OR REPLACE INTO featured_video VALUES (?,?)',id,drive).run()
+  else await sql('DELETE FROM featured_video WHERE page=?',id).run()
+  return json(true)
  }
  function activityName(value){
   const name=typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim():''
@@ -407,7 +424,19 @@ async function route(r,e,ctx){
    return json({items})
   }
   const paused=!!await sql('SELECT 1 FROM muted_pages WHERE page=?',id).first()
-  return json({removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
+  const video=await sql('SELECT drive FROM featured_video WHERE page=?',id).first()
+  let invitation
+  if(page.guest&&!removing){
+   const saved=await sql('SELECT sealed FROM family_links WHERE page=? AND hash=?',id,page.guest).first()
+   if(owner&&saved){
+    const candidate=await crypt(e,'family:'+id,saved.sealed,true)
+    if(await digest(candidate)===page.guest)invitation=candidate
+   }else if(!owner&&!saved){
+    // Older invitations were stored only as hashes. Preserve the next valid visit.
+    await retainInvite(bearer.slice(7),page.guest)
+   }
+  }
+  return json({invitation,drive:video?.drive||'',removing,paused,owner,id:owner?id:undefined,name:page.name,dates:page.dates,provider:p,linked:!!page.credential,used:page.used,invited:!!page.guest,folder:owner?'Life Recalled - '+id:undefined,items})
  }
  requireThat(page.credential,'The organizer needs to connect storage.',409)
 
@@ -516,7 +545,7 @@ export default {async fetch(r,e,ctx){
  const out=new Response(res.body,res)
  out.headers.set('Referrer-Policy','no-referrer')
  out.headers.set('X-Content-Type-Options','nosniff')
- out.headers.set('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+ out.headers.set('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src https://drive.google.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
  if(new URL(r.url).pathname.startsWith('/api/'))out.headers.set('Cache-Control','private, no-store')
  return out
 }}

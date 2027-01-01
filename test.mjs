@@ -87,7 +87,17 @@ for(const provider of ['google','dropbox']){
  const legacy=(provider==='google'?'a':'b').repeat(64)
  db.prepare('UPDATE memorials SET guest=? WHERE provider=?').run(Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(legacy))).toString('hex'),provider)
  assert.equal((await call('page',legacy)).status,200)
+ assert.equal((await (await call('page',owner)).json()).invitation,legacy)
  const {guest}=await (await post('invite',owner)).json()
+ assert.equal((await (await call('page',owner)).json()).invitation,guest)
+ assert.equal((await (await call('page',guest)).json()).invitation,undefined)
+ const drive='test_drive_video'
+ assert.equal((await post('video',guest,{drive})).status,403)
+ assert.equal((await post('video',owner,{drive:'bad/url'})).status,400)
+ assert.equal((await post('video',owner,{drive})).status,200)
+ assert.equal((await (await call('page',guest)).json()).drive,drive)
+ assert.equal((await post('video',owner,{drive:''})).status,200)
+ assert.equal((await (await call('page',guest)).json()).drive,'')
  assert.match(guest,/^[A-Za-z0-9_-]{22}$/)
  assert.equal((await call('page',legacy)).status,403)
  if(provider==='google'){
