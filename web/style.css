@@ -166,3 +166,4 @@ html:has(#modal[open]),body:has(#modal[open]){overflow:hidden}
 .films details{padding:16px;max-width:600px;margin:auto}
 .films button{overflow-wrap:anywhere;max-width:100%;margin:6px}
 @media(max-width:720px){.memorialTabs button{flex-direction:column;gap:4px;font-size:clamp(14px,4.3vw,20px);padding:14px 0}.memorialTabs{gap:10px}}
+.films hr{border:0;border-top:1px solid #c7d9d9;margin:32px auto;width:75%}
